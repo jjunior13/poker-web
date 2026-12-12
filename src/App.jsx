@@ -161,7 +161,7 @@ export default function App() {
       <p style={{ margin: "16px 0", fontSize: "14px", opacity: 0.8 }}>Olá, {usuario.user_metadata?.nome || usuario.email}</p>
       
       <div style={{ background: "#1f2937", padding: "20px", borderRadius: "12px", width: "100%", maxWidth: "300px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        <button onClick={jogarContraBot} style={{ padding: "14px", borderRadius: "8px", border: "none", background: "linear-gradient(135deg, #10b981, #047857)", color: "#fff", fontWeight: "bold", fontSize: "16px", cursor: "pointer" }}>🤖 Jogar contra o Bot</button>
+        <button onClick={jogarContraBot} style={{ padding: "14px", borderRadius: "8px", border: "none", background: "linear-gradient(135deg, #10b981, #047857)", color: "#fff", fontWeight: "bold", fontSize: "16px", cursor: "pointer" }}>🤖 Jogar contra o Poker Web</button>
         <div style={{ textAlign: "center", fontSize: "12px", opacity: 0.5 }}>OU</div>
         <input type="text" placeholder="Código da Sala" value={codigoInput} onChange={e => setCodigoInput(e.target.value.toUpperCase())} maxLength={6} style={{ padding: "10px", borderRadius: "8px", border: "none", textAlign: "center", letterSpacing: "2px", textTransform: "uppercase" }} />
         <button onClick={async () => {
