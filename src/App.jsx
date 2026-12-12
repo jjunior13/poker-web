@@ -18,32 +18,43 @@ export default function App() {
   const [codigoInput, setCodigoInput] = useState("");
   const [salasAbertas, setSalasAbertas] = useState([]);
   
-  // Multiplayer
   const [mesa, setMesa] = useState(null);
   const [jogadores, setJogadores] = useState([]);
   const [meuAssento, setMeuAssento] = useState(null);
 
-  // Solo (Bot)
   const [soloMaoJogador, setSoloMaoJogador] = useState([]);
   const [soloMaoBot, setSoloMaoBot] = useState([]);
   const [soloMesa, setSoloMesa] = useState([]);
   const [soloFase, setSoloFase] = useState(0);
   const [soloPote, setSoloPote] = useState(0);
-  const [soloAposta, setSoloAposta] = useState(0);
   const [soloMsg, setSoloMsg] = useState("");
   const [soloFim, setSoloFim] = useState(false);
   const [soloSaldo, setSoloSaldo] = useState(100);
 
+  // --- AUTENTICAÇÃO E RENOVAÇÃO DE SESSÃO ---
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) { setUsuario(session.user); buscarJogador(session.user); }
       else { setTela("auth"); }
     });
+    
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session) { setUsuario(session.user); buscarJogador(session.user); }
       else { setUsuario(null); setTela("auth"); setSala(null); }
     });
-    return () => authListener.subscription.unsubscribe();
+
+    // Mantém a sessão viva renovando o token a cada 5 minutos
+    const intervalo = setInterval(async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        await supabase.auth.refreshSession();
+      }
+    }, 5 * 60 * 1000); // 5 minutos
+
+    return () => {
+      authListener.subscription.unsubscribe();
+      clearInterval(intervalo);
+    };
   }, []);
 
   useEffect(() => {
@@ -93,8 +104,7 @@ export default function App() {
     setSoloMaoBot([baralho[2], baralho[3]]);
     setSoloMesa([baralho[4], baralho[5], baralho[6], baralho[7], baralho[8]]);
     setSoloFase(0);
-    setSoloPote(30); // Blinds
-    setSoloAposta(20); // BB
+    setSoloPote(30);
     setSoloSaldo(prev => prev > 0 ? prev : 100);
     setSoloFim(false);
     setSoloMsg("Blinds pagos. Sua vez!");
@@ -107,30 +117,17 @@ export default function App() {
     
     let novaFase = soloFase === 0 ? 3 : (soloFase === 3 ? 4 : (soloFase === 4 ? 5 : 5));
     let novoPote = soloPote;
-    let novaAposta = soloAposta;
 
-    if (tipo === "pagar") {
-      novoPote += novaAposta; // Paga o que deve
-      setSoloSaldo(prev => prev - novaAposta);
-      novaAposta = 0; // Zera a aposta
-    } else if (tipo === "raise") {
-      novoPote += 50;
-      setSoloSaldo(prev => prev - 50);
-      novaAposta = 50;
-    } else if (tipo === "moeda10") {
-      novoPote += 10;
-      setSoloSaldo(prev => prev - 10);
-      novaAposta += 10;
-    }
+    if (tipo === "pagar") { novoPote += 20; setSoloSaldo(prev => prev - 20); }
+    else if (tipo === "raise") { novoPote += 50; setSoloSaldo(prev => prev - 50); }
+    else if (tipo === "moeda10") { novoPote += 10; setSoloSaldo(prev => prev - 10); }
 
     setSoloFase(novaFase);
     setSoloPote(novoPote);
-    setSoloAposta(novaAposta);
     
     if (novaFase === 5) {
        const resJ = avaliarMao([...soloMaoJogador, ...soloMesa]);
        const resO = avaliarMao([...soloMaoBot, ...soloMesa]);
-       
        let ganhou = false;
        if (resJ.forca > resO.forca) ganhou = true;
        else if (resO.forca > resJ.forca) ganhou = false;
@@ -140,10 +137,8 @@ export default function App() {
            if ((resO.desempate[i] || 0) > (resJ.desempate[i] || 0)) { ganhou = false; break; }
          }
        }
-
        if (ganhou) { setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`); setSoloSaldo(prev => prev + novoPote); }
        else setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
-       
        setSoloFim(true);
     } else { setSoloMsg("Sua vez novamente..."); }
   }
@@ -201,7 +196,15 @@ export default function App() {
       const { data: m } = await supabase.from('mesas').select('*').eq('id', sala.id).single();
       if (m) setMesa(m); else { sairDaMesa(); }
       const { data: js } = await supabase.from('jogadores_mesa').select('*').eq('mesa_id', sala.id);
-      if (js) setJogadores(js);
+      if (js) {
+        setJogadores(js);
+        if (m && m.status === 'jogando') {
+          const jogadorDoTurno = js.find(j => j.assento === m.turno_assento);
+          if (jogadorDoTurno && jogadorDoTurno.is_bot) {
+             setTimeout(() => botJogarMulti(jogadorDoTurno, m, js), 1500);
+          }
+        }
+      }
     }
     syncData();
     const channel = supabase.channel(`mesa_${sala.id}`)
@@ -268,7 +271,7 @@ export default function App() {
         meuNovoSaldo -= custo;
         await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: novaAposta }).eq('id', minhaInfo.id);
       }
-      novaAposta = 0; // Próximo jogador começa sem aposta pendente
+      novaAposta = 0; 
     }
     
     if (tipo === "raise") {
@@ -284,17 +287,14 @@ export default function App() {
     else if (mesa.cartas_mesa === 4) novaFase = 5;
 
     await supabase.from('mesas').update({ pote: novoPote, aposta_atual: novaAposta, turno_assento: proximoTurno, cartas_mesa: novaFase }).eq('id', sala.id);
-
-    const proximoJogador = jogadores.find(j => j.assento === proximoTurno);
-    if (proximoJogador && proximoJogador.is_bot) {
-      setTimeout(() => botJogarMulti(proximoJogador), 1500);
-    }
   }
 
-  async function botJogarMulti(bot) {
-     const forca = forcaDaMao([...bot.mao, ...mesa.baralho.slice(0, mesa.cartas_mesa)]);
-     let novoPote = mesa.pote;
-     let novaAposta = mesa.aposta_atual;
+  async function botJogarMulti(bot, mesaAtual, jogadoresAtuais) {
+     if (!mesaAtual || mesaAtual.turno_assento !== bot.assento) return;
+
+     const forca = forcaDaMao([...bot.mao, ...(mesaAtual.baralho || []).slice(0, mesaAtual.cartas_mesa)]);
+     let novoPote = mesaAtual.pote;
+     let novaAposta = mesaAtual.aposta_atual;
      let tipo = "pagar";
      
      if (forca >= 3) { tipo = "raise"; novoPote += 50; novaAposta = 50; }
@@ -311,14 +311,14 @@ export default function App() {
         return;
      }
 
-     let assentosAtivos = jogadores.filter(j => !j.desistiu).map(j => j.assento).sort();
+     let assentosAtivos = jogadoresAtuais.filter(j => !j.desistiu).map(j => j.assento).sort();
      let idxAtual = assentosAtivos.indexOf(bot.assento);
      let proximoTurno = assentosAtivos[(idxAtual + 1) % assentosAtivos.length];
 
-     let novaFase = mesa.cartas_mesa;
-     if (mesa.cartas_mesa === 0) novaFase = 3;
-     else if (mesa.cartas_mesa === 3) novaFase = 4;
-     else if (mesa.cartas_mesa === 4) novaFase = 5;
+     let novaFase = mesaAtual.cartas_mesa;
+     if (mesaAtual.cartas_mesa === 0) novaFase = 3;
+     else if (mesaAtual.cartas_mesa === 3) novaFase = 4;
+     else if (mesaAtual.cartas_mesa === 4) novaFase = 5;
 
      await supabase.from('mesas').update({ pote: novoPote, aposta_atual: novaAposta, turno_assento: proximoTurno, cartas_mesa: novaFase }).eq('id', sala.id);
   }
@@ -422,7 +422,7 @@ export default function App() {
               <div style={{ textAlign: "center" }}>
                 <p style={{ fontSize: "13px", color: "#fcd34d", marginBottom: "8px" }}>{mesa?.vencedor_msg || (minhaVez ? "Sua vez de jogar!" : "Aguarde sua vez...")}</p>
                 
-                <div style={{ display: "flex", gap: "8px", justifyContent: "center" }}>
+                <div style={{ display: "flex", gap: "8px", justifyContent: "center", flexWrap: "wrap" }}>
                   <button onClick={() => acaoMulti("fold")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Fold</button>
                   <button onClick={() => acaoMulti("pagar")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Check/Pagar</button>
                   <button onClick={() => acaoMulti("raise", 50)} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Raise $50</button>
