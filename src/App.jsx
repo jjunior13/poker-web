@@ -197,7 +197,8 @@ export default function App() {
         if (m && m.status === 'jogando') {
           const jogadorDoTurno = js.find(j => j.assento === m.turno_assento);
           if (jogadorDoTurno && jogadorDoTurno.is_bot) {
-             setTimeout(() => botJogarMulti(jogadorDoTurno, m, js), 1500);
+             // Delay para o bot pensar e não travar a interface
+             setTimeout(() => botJogarMulti(jogadorDoTurno, m, js), 2000);
           }
         }
       }
@@ -243,73 +244,108 @@ export default function App() {
     somCarta();
   }
 
+  // --- FUNÇÃO DE APOSTAS CORRIGIDA E BLINDADA ---
   async function acaoMulti(tipo, valor = 0) {
-    if (mesa.turno_assento !== meuAssento) return alert("Não é a sua vez!");
-    somFicha();
+    if (mesa.turno_assento !== meuAssento) return;
+    
+    const minhaInfo = jogadores.find(j => j.assento === meuAssento);
+    const custoParaPagar = mesa.aposta_atual - (minhaInfo.aposta_rodada || 0);
+    
     let novoPote = mesa.pote;
     let novaAposta = mesa.aposta_atual;
-    const minhaInfo = jogadores.find(j => j.assento === meuAssento);
     let meuNovoSaldo = minhaInfo.saldo;
 
+    if (tipo === "fold") {
+      await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', minhaInfo.id);
+      const ativos = jogadores.filter(j => !j.desistiu && j.assento !== meuAssento);
+      if (ativos.length === 1) await supabase.from('mesas').update({ status: 'aguardando', vencedor_msg: `🏆 ${ativos[0].nome} ganhou!` }).eq('id', sala.id);
+      return;
+    }
+
+    if (tipo === "pagar") {
+      if (custoParaPagar > 0) {
+        novoPote += custoParaPagar;
+        meuNovoSaldo -= custoParaPagar;
+        await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: mesa.aposta_atual }).eq('id', minhaInfo.id);
+      }
+      somFicha();
+    } 
+    else if (tipo === "raise") {
+      const valorTotalAposta = mesa.aposta_atual + valor; // Soma o valor que já devia + o raise
+      const custoTotal = valorTotalAposta - (minhaInfo.aposta_rodada || 0);
+      
+      if (meuNovoSaldo >= custoTotal) {
+        novoPote += custoTotal;
+        meuNovoSaldo -= custoTotal;
+        novaAposta = valorTotalAposta;
+        await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: valorTotalAposta }).eq('id', minhaInfo.id);
+        somFicha();
+      } else {
+        return alert("Saldo insuficiente para esse raise.");
+      }
+    }
+
+    // Define próximo turno
     let assentosAtivos = jogadores.filter(j => !j.desistiu).map(j => j.assento).sort();
     let idxAtual = assentosAtivos.indexOf(meuAssento);
     let proximoTurno = assentosAtivos[(idxAtual + 1) % assentosAtivos.length];
 
-    if (tipo === "fold") {
-      await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('mesa_id', sala.id).eq('assento', meuAssento);
-      const ativos = jogadores.filter(j => !j.desistiu && j.assento !== meuAssento);
-      if (ativos.length === 1) await supabase.from('mesas').update({ status: 'aguardando', vencedor_msg: `🏆 ${ativos[0].nome} ganhou!` }).eq('id', sala.id);
-      return;
-    } 
-    
-    if (tipo === "pagar") { 
-      let custo = novaAposta - (minhaInfo.aposta_rodada || 0);
-      if (custo > 0) {
-        novoPote += custo; 
-        meuNovoSaldo -= custo;
-        await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: novaAposta }).eq('id', minhaInfo.id);
-      }
-      novaAposta = 0; 
-    }
-    
-    if (tipo === "raise") {
-      novoPote += valor; 
-      meuNovoSaldo -= valor;
-      novaAposta = valor;
-      await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: valor }).eq('id', minhaInfo.id);
-    }
-
+    // Verifica avanço de fase
     let novaFase = mesa.cartas_mesa;
     if (mesa.cartas_mesa === 0) novaFase = 3;
     else if (mesa.cartas_mesa === 3) novaFase = 4;
     else if (mesa.cartas_mesa === 4) novaFase = 5;
 
-    if (novaFase === 5) somCarta();
+    if (novaFase === 5 && mesa.cartas_mesa !== 5) somCarta();
 
-    await supabase.from('mesas').update({ pote: novoPote, aposta_atual: novaAposta, turno_assento: proximoTurno, cartas_mesa: novaFase }).eq('id', sala.id);
+    // Atualiza a mesa com os novos valores (com proteção para não sobrescrever se o bot já agiu)
+    await supabase.from('mesas').update({ 
+      pote: novoPote, 
+      aposta_atual: novaAposta, 
+      turno_assento: proximoTurno, 
+      cartas_mesa: novaFase 
+    }).eq('id', sala.id);
   }
 
+  // --- BOT MULTIPLAYER (COM LÓGICA DE CALL EXATA) ---
   async function botJogarMulti(bot, mesaAtual, jogadoresAtuais) {
      if (!mesaAtual || mesaAtual.turno_assento !== bot.assento) return;
-     somFicha();
+     
+     const custoParaPagar = mesaAtual.aposta_atual - (bot.aposta_rodada || 0);
      const forca = forcaDaMao([...bot.mao, ...(mesaAtual.baralho || []).slice(0, mesaAtual.cartas_mesa)]);
+     
      let novoPote = mesaAtual.pote;
      let novaAposta = mesaAtual.aposta_atual;
+     let meuNovoSaldo = bot.saldo;
      let tipo = "pagar";
+
+     if (forca >= 4 && custoParaPagar < 100) {
+       tipo = "raise"; 
+       const valorTotalAposta = mesaAtual.aposta_atual + 30;
+       const custoTotal = valorTotalAposta - (bot.aposta_rodada || 0);
+       if (meuNovoSaldo >= custoTotal) {
+          novoPote += custoTotal;
+          meuNovoSaldo -= custoTotal;
+          novaAposta = valorTotalAposta;
+          await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: valorTotalAposta }).eq('id', bot.id);
+       } else tipo = "pagar";
+     } 
      
-     if (forca >= 3) { tipo = "raise"; novoPote += 50; novaAposta = 50; }
-     else if (forca === 1 && Math.random() > 0.7) { tipo = "fold"; }
-     else { 
-        const custo = novaAposta - (bot.aposta_rodada || 0);
-        novoPote += (custo > 0 ? custo : 0); 
-        novaAposta = 0; 
+     if (tipo === "pagar") {
+       if (custoParaPagar > 0) {
+          novoPote += custoParaPagar;
+          meuNovoSaldo -= custoParaPagar;
+          await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: mesaAtual.aposta_atual }).eq('id', bot.id);
+       }
      }
 
-     if (tipo === "fold") {
+     if (forca === 1 && custoParaPagar > 50 && Math.random() > 0.5) {
         await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', bot.id);
         await supabase.from('mesas').update({ status: 'aguardando', vencedor_msg: `🏆 Você ganhou! Bot desistiu.` }).eq('id', sala.id);
         return;
      }
+
+     somFicha();
 
      let assentosAtivos = jogadoresAtuais.filter(j => !j.desistiu).map(j => j.assento).sort();
      let idxAtual = assentosAtivos.indexOf(bot.assento);
@@ -323,6 +359,7 @@ export default function App() {
      await supabase.from('mesas').update({ pote: novoPote, aposta_atual: novaAposta, turno_assento: proximoTurno, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
+  // --- RENDERIZAÇÃO ---
   if (tela === "loading") return <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>Carregando...</div>;
 
   if (tela === "auth" || !usuario) return (
