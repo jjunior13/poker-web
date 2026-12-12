@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
+import Logo from "./Logo";
 
 // --- SONS BÁSICOS MANTIDOS ---
 let audioCtx = null;
@@ -157,7 +158,7 @@ export default function App() {
   if (!usuario) {
     return (
       <div style={{ minHeight: "100vh", background: "#111827", color: "#f9fafb", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px", fontFamily: "sans-serif" }}>
-        <h1 style={{ color: "#10b981", fontSize: "28px", marginBottom: "8px" }}>♠️ Poker Web ♥️</h1>
+        <Logo size={140} />
         <p style={{ fontSize: "14px", opacity: 0.7, marginBottom: "24px" }}>{telaAtual === "login" ? "Bem-vindo de volta!" : "Crie sua conta gratuita"}</p>
 
         <form onSubmit={telaAtual === "login" ? fazerLogin : fazerCadastro} style={{ background: "#1f2937", padding: "24px", borderRadius: "16px", width: "100%", maxWidth: "340px", display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -190,7 +191,7 @@ export default function App() {
   if (!salaAtual) {
     return (
       <div style={{ minHeight: "100vh", background: "#111827", color: "#f9fafb", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px", fontFamily: "sans-serif" }}>
-        <h1 style={{ color: "#10b981", fontSize: "24px", marginBottom: "8px" }}>Lobby</h1>
+        <Logo size={100} />
         <p style={{ fontSize: "14px", opacity: 0.8, marginBottom: "32px" }}>Olá, {usuario.user_metadata.nome || usuario.email}</p>
 
         <div style={{ background: "#1f2937", padding: "24px", borderRadius: "16px", width: "100%", maxWidth: "340px", display: "flex", flexDirection: "column", gap: "16px" }}>
