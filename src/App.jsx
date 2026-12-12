@@ -71,9 +71,10 @@ export default function App() {
   
   const [modoJogo, setModoJogo] = useState("lobby"); 
   const [estado, setEstado] = useState({
-    saldo: 100, apostaRodada: 0, maoJogador: [], maoOponente: [], mesa: [], cartasNaMesa: 0, pote: 0, mensagem: "", revelarOponente: false, turno: "jogador", apostaAtual: 0, fimDeJogo: true
+    saldo: 100, apostaRodada: 0, maoJogador: [], maoOponente: [], mesa: [], cartasNaMesa: 0, pote: 0, mensagem: "Pré-Flop: O que você vai fazer?", revelarOponente: false, turno: "jogador", apostaAtual: 0, fimDeJogo: true
   });
   const [botPensando, setBotPensando] = useState(false);
+  const [erro, setErro] = useState(null);
 
   const { saldo, apostaRodada, maoJogador, maoOponente, mesa, cartasNaMesa, pote, mensagem: msgJogo, revelarOponente, turno, apostaAtual, fimDeJogo } = estado;
 
@@ -90,13 +91,18 @@ export default function App() {
   }, []);
 
   async function buscarOuCriarJogador(authUser) {
-    let { data } = await supabase.from('jogadores').select('id, nome').eq('auth_id', authUser.id).single();
-    if (!data) {
-      const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
-      const { data: novoJogador } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 100 }]).select().single();
-      if (novoJogador) setJogadorId(novoJogador.id);
-    } else { setJogadorId(data.id); }
-    setCarregando(false);
+    try {
+      let { data } = await supabase.from('jogadores').select('id, nome').eq('auth_id', authUser.id).single();
+      if (!data) {
+        const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
+        const { data: novoJogador } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 100 }]).select().single();
+        if (novoJogador) setJogadorId(novoJogador.id);
+      } else { setJogadorId(data.id); }
+      setCarregando(false);
+    } catch (e) {
+      setErro("Erro ao carregar dados do jogador.");
+      setCarregando(false);
+    }
   }
 
   async function fazerCadastro(e) {
@@ -115,30 +121,56 @@ export default function App() {
   async function sair() { await supabase.auth.signOut(); setUsuario(null); setJogadorId(null); setSalaAtual(null); setModoJogo("lobby"); setTelaAtual("login"); }
 
   async function criarSalaEAbrir() {
-    const codigo = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const { data: salaData } = await supabase.from('salas').insert([{ codigo }]).select().single();
-    await supabase.from('jogadores_sala').insert([{ sala_id: salaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento: 1 }]);
-    setSalaAtual({ id: salaData.id, codigo: salaData.codigo });
-    setModoJogo("bot"); 
-    iniciarNovaMao(); 
+    try {
+      const codigo = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const { data: salaData, error: salaError } = await supabase.from('salas').insert([{ codigo }]).select().single();
+      if (salaError) throw salaError;
+
+      const { error: jsError } = await supabase.from('jogadores_sala').insert([{ sala_id: salaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento: 1 }]);
+      if (jsError) throw jsError;
+
+      // Prepara as cartas antes de trocar de tela para não travar
+      const novoBaralho = criarBaralho();
+      const novoEstado = {
+        maoJogador: [novoBaralho[0], novoBaralho[1]], maoOponente: [novoBaralho[2], novoBaralho[3]], mesa: [novoBaralho[4], novoBaralho[5], novoBaralho[6], novoBaralho[7], novoBaralho[8]],
+        cartasNaMesa: 0, pote: 0, apostaRodada: 0, apostaAtual: 0, turno: "jogador", revelarOponente: false, fimDeJogo: false, mensagem: "Pré-Flop: O que você vai fazer?"
+      };
+      setEstado(prev => ({ ...prev, ...novoEstado }));
+      
+      setSalaAtual({ id: salaData.id, codigo: salaData.codigo });
+      setModoJogo("bot"); 
+      setTimeout(somCarta, 100);
+    } catch (err) {
+      setErro("Erro ao criar sala: " + err.message);
+    }
   }
 
   async function entrarNaSala() {
     if (!codigoInput) return;
-    const { data: salaData } = await supabase.from('salas').select('*').eq('codigo', codigoInput.toUpperCase()).single();
-    if (!salaData) { setMensagem("Sala não encontrada."); return; }
-    
-    const { data: jogadoresAtuais } = await supabase.from('jogadores_sala').select('*').eq('sala_id', salaData.id);
-    if (jogadoresAtuais.length >= 3) { setMensagem("Sala cheia."); return; }
-    if (jogadoresAtuais.find(j => j.jogador_id === jogadorId)) { setMensagem("Você já está nesta sala."); return; }
+    try {
+      const { data: salaData, error: salaError } = await supabase.from('salas').select('*').eq('codigo', codigoInput.toUpperCase()).single();
+      if (salaError || !salaData) { setMensagem("Sala não encontrada."); return; }
+      
+      const { data: jogadoresAtuais } = await supabase.from('jogadores_sala').select('*').eq('sala_id', salaData.id);
+      if (jogadoresAtuais.length >= 3) { setMensagem("Sala cheia."); return; }
+      if (jogadoresAtuais.find(j => j.jogador_id === jogadorId)) { setMensagem("Você já está nesta sala."); return; }
 
-    let assento = 2; 
-    if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
-    await supabase.from('jogadores_sala').insert([{ sala_id: salaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento }]);
-    
-    setSalaAtual({ id: salaData.id, codigo: salaData.codigo });
-    setModoJogo("multiplayer"); 
-    iniciarNovaMao();
+      let assento = 2; 
+      if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
+      await supabase.from('jogadores_sala').insert([{ sala_id: salaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento }]);
+      
+      const novoBaralho = criarBaralho();
+      setEstado(prev => ({ ...prev, 
+        maoJogador: [novoBaralho[0], novoBaralho[1]], maoOponente: [novoBaralho[2], novoBaralho[3]], mesa: [novoBaralho[4], novoBaralho[5], novoBaralho[6], novoBaralho[7], novoBaralho[8]],
+        cartasNaMesa: 0, pote: 0, apostaRodada: 0, apostaAtual: 0, turno: "jogador", revelarOponente: false, fimDeJogo: false, mensagem: "Pré-Flop: O que você vai fazer?"
+      }));
+
+      setSalaAtual({ id: salaData.id, codigo: salaData.codigo });
+      setModoJogo("multiplayer"); 
+      setTimeout(somCarta, 100);
+    } catch (err) {
+      setErro("Erro ao entrar na sala: " + err.message);
+    }
   }
 
   useEffect(() => {
@@ -217,6 +249,7 @@ export default function App() {
   }
   function fold() { if (fimDeJogo) return; finalizarRodada(false, "Você desistiu."); atualizarEstado({ turno: "fim" }); }
 
+  if (erro) return <div style={{ minHeight: "100vh", background: "#111827", color: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", textAlign: "center" }}>{erro} <br/> Tente recarregar a página.</div>;
   if (carregando) return <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>Carregando...</div>;
 
   if (!usuario) return (
@@ -261,7 +294,7 @@ export default function App() {
       <div style={{ width: "100%", maxWidth: "400px", background: "#14532d", border: "6px solid #78350f", borderRadius: "50px", padding: "12px", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", boxShadow: "0 16px 40px rgba(0,0,0,0.45)", position: "relative", minHeight: "520px" }}>
         
         <div style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "0 10px", zIndex: 10 }}>
-          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#fcd34d" }}>Mesa: {salaAtual.codigo} ({modoJogo === "bot" ? "Solo" : "Multi"})</div>
+          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#fcd34d" }}>Mesa: {salaAtual?.codigo} ({modoJogo === "bot" ? "Solo" : "Multi"})</div>
           <div style={{ fontSize: "12px", fontWeight: "bold", color: saldo > 0 ? "#10b981" : "#ef4444" }}>Saldo: ${saldo}</div>
         </div>
 
@@ -270,7 +303,7 @@ export default function App() {
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "2px", marginTop: "10px", zIndex: 5 }}>
           <div style={{ fontSize: "11px", opacity: 0.8 }}>{modoJogo === "bot" ? "🤖 Bot Central" : "👤 Oponente"} {botPensando && "🤔"}</div>
           <div style={{ display: "flex", gap: "4px" }}>
-            {maoOponente.map((carta, index) => <Carta key={`${index}-${revelarOponente}`} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={revelarOponente} bloqueada={true} />)}
+            {maoOponente?.map((carta, index) => <Carta key={`${index}-${revelarOponente}`} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={revelarOponente} bloqueada={true} />)}
           </div>
         </div>
 
@@ -286,7 +319,7 @@ export default function App() {
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "2px", background: "rgba(0,0,0,0.15)", padding: "6px", borderRadius: "10px" }}>
             <div style={{ fontSize: "10px", opacity: 0.7 }}>Mesa</div>
             <div style={{ display: "flex", gap: "2px" }}>
-              {mesa.map((carta, index) => { if (index >= cartasNaMesa) return null; return <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} pequena={true} />; })}
+              {mesa?.map((carta, index) => { if (index >= cartasNaMesa) return null; return <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} pequena={true} />; })}
               {cartasNaMesa === 0 && <div style={{ height: "50px", width: "100px", display: "flex", alignItems: "center", justifyContent: "center", opacity: 0.4, fontSize: "9px" }}>Aguardando...</div>}
             </div>
           </div>
@@ -302,7 +335,7 @@ export default function App() {
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px", marginTop: "10px", zIndex: 5 }}>
           <div style={{ display: "flex", gap: "4px" }}>
-            {maoJogador.map((carta, index) => <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} />)}
+            {maoJogador?.map((carta, index) => <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} />)}
           </div>
           <div style={{ fontSize: "11px", opacity: 0.7 }}>👤 Você ({usuario.user_metadata.nome})</div>
         </div>
