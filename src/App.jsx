@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Logo from "./Logo";
 import Carta from "./Carta";
-import { criarBaralho, avaliarMao, forcaDaMao } from "./poker";
+import { criarBaralho, avaliarMao, forcaDaMao, somCarta, somFicha, somVitoria } from "./poker";
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -31,7 +31,6 @@ export default function App() {
   const [soloFim, setSoloFim] = useState(false);
   const [soloSaldo, setSoloSaldo] = useState(100);
 
-  // --- AUTENTICAÇÃO E RENOVAÇÃO DE SESSÃO ---
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) { setUsuario(session.user); buscarJogador(session.user); }
@@ -43,18 +42,12 @@ export default function App() {
       else { setUsuario(null); setTela("auth"); setSala(null); }
     });
 
-    // Mantém a sessão viva renovando o token a cada 5 minutos
     const intervalo = setInterval(async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        await supabase.auth.refreshSession();
-      }
-    }, 5 * 60 * 1000); // 5 minutos
+      if (session) await supabase.auth.refreshSession();
+    }, 5 * 60 * 1000);
 
-    return () => {
-      authListener.subscription.unsubscribe();
-      clearInterval(intervalo);
-    };
+    return () => { authListener.subscription.unsubscribe(); clearInterval(intervalo); };
   }, []);
 
   useEffect(() => {
@@ -110,9 +103,11 @@ export default function App() {
     setSoloMsg("Blinds pagos. Sua vez!");
     setSala({ id: "local", codigo: "MODO SOLO", isBot: true });
     setTela("mesa");
+    somCarta();
   }
 
   function acaoBot(tipo) {
+    somFicha();
     if (tipo === "fold") { setSoloMsg("Você desistiu."); setSoloFim(true); return; }
     
     let novaFase = soloFase === 0 ? 3 : (soloFase === 3 ? 4 : (soloFase === 4 ? 5 : 5));
@@ -126,6 +121,7 @@ export default function App() {
     setSoloPote(novoPote);
     
     if (novaFase === 5) {
+       somCarta();
        const resJ = avaliarMao([...soloMaoJogador, ...soloMesa]);
        const resO = avaliarMao([...soloMaoBot, ...soloMesa]);
        let ganhou = false;
@@ -137,7 +133,7 @@ export default function App() {
            if ((resO.desempate[i] || 0) > (resJ.desempate[i] || 0)) { ganhou = false; break; }
          }
        }
-       if (ganhou) { setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`); setSoloSaldo(prev => prev + novoPote); }
+       if (ganhou) { setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`); setSoloSaldo(prev => prev + novoPote); somVitoria(); }
        else setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
        setSoloFim(true);
     } else { setSoloMsg("Sua vez novamente..."); }
@@ -244,10 +240,12 @@ export default function App() {
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: cartasMesa, cartas_mesa: 0, pote: 30, aposta_atual: 20, turno_assento: sbJogador.assento, vencedor_msg: "" 
     }).eq('id', sala.id);
+    somCarta();
   }
 
   async function acaoMulti(tipo, valor = 0) {
     if (mesa.turno_assento !== meuAssento) return alert("Não é a sua vez!");
+    somFicha();
     let novoPote = mesa.pote;
     let novaAposta = mesa.aposta_atual;
     const minhaInfo = jogadores.find(j => j.assento === meuAssento);
@@ -286,12 +284,14 @@ export default function App() {
     else if (mesa.cartas_mesa === 3) novaFase = 4;
     else if (mesa.cartas_mesa === 4) novaFase = 5;
 
+    if (novaFase === 5) somCarta();
+
     await supabase.from('mesas').update({ pote: novoPote, aposta_atual: novaAposta, turno_assento: proximoTurno, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
   async function botJogarMulti(bot, mesaAtual, jogadoresAtuais) {
      if (!mesaAtual || mesaAtual.turno_assento !== bot.assento) return;
-
+     somFicha();
      const forca = forcaDaMao([...bot.mao, ...(mesaAtual.baralho || []).slice(0, mesaAtual.cartas_mesa)]);
      let novoPote = mesaAtual.pote;
      let novaAposta = mesaAtual.aposta_atual;
