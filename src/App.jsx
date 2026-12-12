@@ -18,19 +18,21 @@ export default function App() {
   const [codigoInput, setCodigoInput] = useState("");
   const [salasAbertas, setSalasAbertas] = useState([]);
   
-  // Estados do Multiplayer
+  // Multiplayer
   const [mesa, setMesa] = useState(null);
   const [jogadores, setJogadores] = useState([]);
   const [meuAssento, setMeuAssento] = useState(null);
 
-  // Estados do Modo Solo (Bot)
+  // Solo (Bot)
   const [soloMaoJogador, setSoloMaoJogador] = useState([]);
   const [soloMaoBot, setSoloMaoBot] = useState([]);
   const [soloMesa, setSoloMesa] = useState([]);
   const [soloFase, setSoloFase] = useState(0);
   const [soloPote, setSoloPote] = useState(0);
+  const [soloAposta, setSoloAposta] = useState(0);
   const [soloMsg, setSoloMsg] = useState("");
   const [soloFim, setSoloFim] = useState(false);
+  const [soloSaldo, setSoloSaldo] = useState(100);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -91,25 +93,57 @@ export default function App() {
     setSoloMaoBot([baralho[2], baralho[3]]);
     setSoloMesa([baralho[4], baralho[5], baralho[6], baralho[7], baralho[8]]);
     setSoloFase(0);
-    setSoloPote(30); // Pote já começa com os blinds
+    setSoloPote(30); // Blinds
+    setSoloAposta(20); // BB
+    setSoloSaldo(prev => prev > 0 ? prev : 100);
     setSoloFim(false);
-    setSoloMsg("Small Blind ($10) e Big Blind ($20) pagos. Sua vez!");
+    setSoloMsg("Blinds pagos. Sua vez!");
     setSala({ id: "local", codigo: "MODO SOLO", isBot: true });
     setTela("mesa");
   }
 
   function acaoBot(tipo) {
     if (tipo === "fold") { setSoloMsg("Você desistiu."); setSoloFim(true); return; }
+    
     let novaFase = soloFase === 0 ? 3 : (soloFase === 3 ? 4 : (soloFase === 4 ? 5 : 5));
-    let novoPote = soloPote + (tipo === "raise" ? 40 : 20);
+    let novoPote = soloPote;
+    let novaAposta = soloAposta;
+
+    if (tipo === "pagar") {
+      novoPote += novaAposta; // Paga o que deve
+      setSoloSaldo(prev => prev - novaAposta);
+      novaAposta = 0; // Zera a aposta
+    } else if (tipo === "raise") {
+      novoPote += 50;
+      setSoloSaldo(prev => prev - 50);
+      novaAposta = 50;
+    } else if (tipo === "moeda10") {
+      novoPote += 10;
+      setSoloSaldo(prev => prev - 10);
+      novaAposta += 10;
+    }
+
     setSoloFase(novaFase);
     setSoloPote(novoPote);
+    setSoloAposta(novaAposta);
+    
     if (novaFase === 5) {
        const resJ = avaliarMao([...soloMaoJogador, ...soloMesa]);
        const resO = avaliarMao([...soloMaoBot, ...soloMesa]);
-       if (resJ.forca > resO.forca) setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`);
-       else if (resO.forca > resJ.forca) setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
-       else setSoloMsg("🤝 Empate!");
+       
+       let ganhou = false;
+       if (resJ.forca > resO.forca) ganhou = true;
+       else if (resO.forca > resJ.forca) ganhou = false;
+       else {
+         for (let i = 0; i < Math.max(resJ.desempate.length, resO.desempate.length); i++) {
+           if ((resJ.desempate[i] || 0) > (resO.desempate[i] || 0)) { ganhou = true; break; }
+           if ((resO.desempate[i] || 0) > (resJ.desempate[i] || 0)) { ganhou = false; break; }
+         }
+       }
+
+       if (ganhou) { setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`); setSoloSaldo(prev => prev + novoPote); }
+       else setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
+       
        setSoloFim(true);
     } else { setSoloMsg("Sua vez novamente..."); }
   }
@@ -118,7 +152,6 @@ export default function App() {
   async function criarSalaMultiplayer() {
     try {
       const codigo = Math.random().toString(36).substring(2, 8).toUpperCase();
-      
       const { data: mesaData, error: erroMesa } = await supabase.from('mesas').insert([{ 
         codigo: codigo, status: 'aguardando', pote: 0, cartas_mesa: 0, aposta_atual: 0, turno_assento: 1, baralho: [], dealer_assento: 1
       }]).select().single();
@@ -145,9 +178,7 @@ export default function App() {
       if (jogadoresAtuais.length >= 3) return alert("Mesa cheia.");
       if (jogadoresAtuais.find(j => j.jogador_id === jogadorId)) return alert("Você já está nesta mesa.");
 
-      let assento = 2; 
-      if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
-      if (jogadoresAtuais.find(j => j.assento === 2 && j.is_bot)) assento = 3;
+      let assento = 2; if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
 
       await supabase.from('jogadores_mesa').insert([{ 
         mesa_id: mesaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento: assento, is_bot: false, mao: [], desistiu: false, saldo: 100, aposta_rodada: 0
@@ -180,7 +211,6 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
-  // --- INICIAR JOGO COM BLINDS E DEALER ---
   async function iniciarJogoMulti() {
     let jogadoresFinais = [...jogadores];
     if (jogadoresFinais.length === 1) {
@@ -193,15 +223,13 @@ export default function App() {
     const baralho = criarBaralho();
     let idx = 0;
     
-    // Distribui cartas
     const updates = jogadoresFinais.map(j => {
       const mao = [baralho[idx], baralho[idx + 1]];
       idx += 2;
-      return supabase.from('jogadores_mesa').update({ mao }).eq('id', j.id);
+      return supabase.from('jogadores_mesa').update({ mao, aposta_rodada: 0 }).eq('id', j.id);
     });
     await Promise.all(updates);
     
-    // Aplica os Blinds (Assento 2 = Small Blind, Assento 3 = Big Blind. Se não houver 3, Assento 1 paga)
     const sbJogador = jogadoresFinais.find(j => j.assento === 2) || jogadoresFinais[0];
     const bbJogador = jogadoresFinais.find(j => j.assento === 3) || jogadoresFinais.find(j => j.assento !== sbJogador.assento) || jogadoresFinais[0];
     
@@ -210,17 +238,18 @@ export default function App() {
 
     const cartasMesa = [baralho[idx], baralho[idx+1], baralho[idx+2], baralho[idx+3], baralho[idx+4]];
     
-    // Pote inicial com os blinds = 30
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: cartasMesa, cartas_mesa: 0, pote: 30, aposta_atual: 20, turno_assento: sbJogador.assento, vencedor_msg: "" 
     }).eq('id', sala.id);
   }
 
-  async function acaoMulti(tipo) {
+  async function acaoMulti(tipo, valor = 0) {
     if (mesa.turno_assento !== meuAssento) return alert("Não é a sua vez!");
     let novoPote = mesa.pote;
     let novaAposta = mesa.aposta_atual;
-    
+    const minhaInfo = jogadores.find(j => j.assento === meuAssento);
+    let meuNovoSaldo = minhaInfo.saldo;
+
     let assentosAtivos = jogadores.filter(j => !j.desistiu).map(j => j.assento).sort();
     let idxAtual = assentosAtivos.indexOf(meuAssento);
     let proximoTurno = assentosAtivos[(idxAtual + 1) % assentosAtivos.length];
@@ -232,17 +261,22 @@ export default function App() {
       return;
     } 
     
-    // Pagar a aposta atual
     if (tipo === "pagar") { 
-      const custo = novaAposta - (jogadores.find(j => j.assento === meuAssento)?.aposta_rodada || 0);
+      let custo = novaAposta - (minhaInfo.aposta_rodada || 0);
       if (custo > 0) {
         novoPote += custo; 
-        await supabase.from('jogadores_mesa').update({ saldo: jogadores.find(j => j.assento === meuAssento).saldo - custo }).eq('id', jogadores.find(j => j.assento === meuAssento).id);
+        meuNovoSaldo -= custo;
+        await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: novaAposta }).eq('id', minhaInfo.id);
       }
-      novaAposta = 0; 
+      novaAposta = 0; // Próximo jogador começa sem aposta pendente
     }
     
-    if (tipo === "raise") { novoPote += 30; novaAposta = 30; }
+    if (tipo === "raise") {
+      novoPote += valor; 
+      meuNovoSaldo -= valor;
+      novaAposta = valor;
+      await supabase.from('jogadores_mesa').update({ saldo: meuNovoSaldo, aposta_rodada: valor }).eq('id', minhaInfo.id);
+    }
 
     let novaFase = mesa.cartas_mesa;
     if (mesa.cartas_mesa === 0) novaFase = 3;
@@ -251,7 +285,6 @@ export default function App() {
 
     await supabase.from('mesas').update({ pote: novoPote, aposta_atual: novaAposta, turno_assento: proximoTurno, cartas_mesa: novaFase }).eq('id', sala.id);
 
-    // Verifica se o próximo é Bot
     const proximoJogador = jogadores.find(j => j.assento === proximoTurno);
     if (proximoJogador && proximoJogador.is_bot) {
       setTimeout(() => botJogarMulti(proximoJogador), 1500);
@@ -264,7 +297,7 @@ export default function App() {
      let novaAposta = mesa.aposta_atual;
      let tipo = "pagar";
      
-     if (forca >= 3) { tipo = "raise"; novoPote += 30; novaAposta = 30; }
+     if (forca >= 3) { tipo = "raise"; novoPote += 50; novaAposta = 50; }
      else if (forca === 1 && Math.random() > 0.7) { tipo = "fold"; }
      else { 
         const custo = novaAposta - (bot.aposta_rodada || 0);
@@ -342,7 +375,6 @@ export default function App() {
     const oponentes = jogadores.filter(j => j.assento !== meuAssento);
     const minhaInfo = jogadores.find(j => j.assento === meuAssento);
     const minhaVez = mesa?.turno_assento === meuAssento;
-    const todosDesistiram = oponentes.every(o => o.desistiu);
 
     return (
       <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "8px", fontFamily: "sans-serif" }}>
@@ -389,10 +421,12 @@ export default function App() {
             ) : (
               <div style={{ textAlign: "center" }}>
                 <p style={{ fontSize: "13px", color: "#fcd34d", marginBottom: "8px" }}>{mesa?.vencedor_msg || (minhaVez ? "Sua vez de jogar!" : "Aguarde sua vez...")}</p>
+                
                 <div style={{ display: "flex", gap: "8px", justifyContent: "center" }}>
                   <button onClick={() => acaoMulti("fold")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Fold</button>
                   <button onClick={() => acaoMulti("pagar")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Check/Pagar</button>
-                  <button onClick={() => acaoMulti("raise")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Raise</button>
+                  <button onClick={() => acaoMulti("raise", 50)} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>Raise $50</button>
+                  <button onClick={() => acaoMulti("raise", 10)} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #eab308", background: "transparent", color: "#eab308", fontWeight: "bold", opacity: minhaVez ? 1 : 0.5 }}>+ $10</button>
                 </div>
               </div>
             )}
@@ -409,7 +443,7 @@ export default function App() {
       <div style={{ width: "100%", maxWidth: "380px", background: "#14532d", border: "6px solid #78350f", borderRadius: "40px", padding: "12px", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", minHeight: "500px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "0 10px" }}>
           <div style={{ fontSize: "12px", fontWeight: "bold", color: "#fcd34d" }}>MODO SOLO</div>
-          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#10b981" }}>Saldo: $100</div>
+          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#10b981" }}>Saldo: ${soloSaldo}</div>
         </div>
         <div style={{ fontSize: "16px", fontWeight: "bold", color: "#fcd34d", marginBottom: "10px" }}>Pote: ${soloPote}</div>
 
@@ -443,10 +477,11 @@ export default function App() {
                 <button onClick={() => { setSala(null); setTela("lobby"); }} style={{ padding: "12px 20px", borderRadius: "20px", background: "#ef4444", color: "#fff", border: "none", fontWeight: "bold" }}>Sair</button>
              </div>
           ) : (
-             <div style={{ display: "flex", gap: "8px" }}>
+             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }}>
                 <button onClick={() => acaoBot("fold")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold" }}>Fold</button>
                 <button onClick={() => acaoBot("pagar")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold" }}>Check/Pagar</button>
-                <button onClick={() => acaoBot("raise")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>Raise</button>
+                <button onClick={() => acaoBot("raise")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>Raise $50</button>
+                <button onClick={() => acaoBot("moeda10")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #eab308", background: "transparent", color: "#eab308", fontWeight: "bold" }}>+ $10</button>
              </div>
           )}
           
