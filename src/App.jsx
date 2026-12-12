@@ -94,47 +94,31 @@ export default function App() {
 
   const { saldo, apostaRodada, maoJogador, maoOponente, mesa, cartasNaMesa, pote, mensagem, revelarOponente, turno, apostaAtual, fimDeJogo } = estado;
 
-  // Carrega os dados do Supabase ao iniciar
   useEffect(() => {
     async function carregarJogador() {
       let id = localStorage.getItem("poker_jogador_id");
-      
       if (!id) {
-        // Cria um novo jogador no banco se não existir localmente
-        const { data, error } = await supabase.from('jogadores').insert([{ nome: 'Jogador ' + Math.floor(Math.random() * 1000), saldo: 100 }]).select().single();
-        if (data) {
-          id = data.id;
-          localStorage.setItem("poker_jogador_id", id);
-        }
+        const { data } = await supabase.from('jogadores').insert([{ nome: 'Jogador ' + Math.floor(Math.random() * 1000), saldo: 100 }]).select().single();
+        if (data) { id = data.id; localStorage.setItem("poker_jogador_id", id); }
       }
-      
       if (id) {
         setJogadorId(id);
         const { data } = await supabase.from('jogadores').select('saldo').eq('id', id).single();
-        if (data) {
-           setEstado(prev => ({ ...prev, saldo: data.saldo, mensagem: "Clique em 'Nova Mão' para começar!" }));
-        }
+        if (data) { setEstado(prev => ({ ...prev, saldo: data.saldo, mensagem: "Clique em 'Nova Mão' para começar!" })); }
       }
       setCarregando(false);
     }
     carregarJogador();
   }, []);
 
-  // Função para salvar o saldo no banco de dados sempre que mudar
   async function salvarSaldoNoBanco(novoSaldo) {
-    if (jogadorId) {
-      await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
-    }
+    if (jogadorId) { await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId); }
   }
 
   const atualizarEstado = (novosDados) => {
     setEstado(prev => {
       const novoEstado = { ...prev, ...novosDados };
-      
-      // Se o saldo mudou, salva no banco
-      if (novosDados.saldo !== undefined && novosDados.saldo !== prev.saldo) {
-        salvarSaldoNoBanco(novosDados.saldo);
-      }
+      if (novosDados.saldo !== undefined && novosDados.saldo !== prev.saldo) { salvarSaldoNoBanco(novosDados.saldo); }
       return novoEstado;
     });
   };
@@ -154,22 +138,15 @@ export default function App() {
     iniciarNovaMao();
   }
 
-  function recarregarSaldo() {
-    atualizarEstado({ saldo: 100, mensagem: "Saldo recarregado para $100!" });
-  }
+  function recarregarSaldo() { atualizarEstado({ saldo: 100, mensagem: "Saldo recarregado para $100!" }); }
 
   function finalizarRodada(jogadorGanhou, textoMotivo) {
     atualizarEstado({ fimDeJogo: true, revelarOponente: true });
     setTimeout(somCarta, 100);
-
-    if (jogadorGanhou) {
-      atualizarEstado({ saldo: saldo + pote, mensagem: `${textoMotivo} Você ganhou $${pote}!` });
-    } else {
-      if (saldo <= apostaAtual) {
-         atualizarEstado({ saldo: 0, mensagem: `${textoMotivo} Você perdeu tudo! Saldo: $0` });
-      } else {
-         atualizarEstado({ mensagem: `${textoMotivo} Você perdeu $${apostaRodada}.` });
-      }
+    if (jogadorGanhou) { atualizarEstado({ saldo: saldo + pote, mensagem: `${textoMotivo} Você ganhou $${pote}!` }); }
+    else {
+      if (saldo <= apostaAtual) { atualizarEstado({ saldo: 0, mensagem: `${textoMotivo} Você perdeu tudo! Saldo: $0` }); }
+      else { atualizarEstado({ mensagem: `${textoMotivo} Você perdeu $${apostaRodada}.` }); }
     }
   }
 
@@ -249,63 +226,99 @@ export default function App() {
 
   return (
     <div style={{ minHeight: "100vh", background: "#111827", color: "#f9fafb", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "8px", fontFamily: "sans-serif" }}>
-      <div style={{ width: "100%", maxWidth: "400px", background: "#14532d", border: "6px solid #78350f", borderRadius: "60px", padding: "16px 12px", display: "flex", flexDirection: "column", alignItems: "center", gap: "10px", boxShadow: "0 16px 40px rgba(0,0,0,0.45)" }}>
+      
+      {/* MESA AJUSTADA COM 3 JOGADORES */}
+      <div style={{ 
+        width: "100%", maxWidth: "400px", background: "#14532d", border: "6px solid #78350f", borderRadius: "50px", 
+        padding: "12px", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", 
+        boxShadow: "0 16px 40px rgba(0,0,0,0.45)", position: "relative" 
+      }}>
         
-        <div style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "0 16px" }}>
-          <div style={{ fontSize: "14px", fontWeight: "bold", color: "#fcd34d" }}>Pote: ${pote}</div>
-          <div style={{ fontSize: "14px", fontWeight: "bold", color: saldo > 0 ? "#10b981" : "#ef4444" }}>Saldo: ${saldo}</div>
+        <div style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "0 10px" }}>
+          <div style={{ fontSize: "13px", fontWeight: "bold", color: "#fcd34d" }}>Pote: ${pote}</div>
+          <div style={{ fontSize: "13px", fontWeight: "bold", color: saldo > 0 ? "#10b981" : "#ef4444" }}>Saldo: ${saldo}</div>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
-          <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>Oponente {botPensando && "🤔"}</div>
-          <div style={{ display: "flex", gap: "4px" }}>
-            {maoOponente.map((carta, index) => (<Carta key={`${index}-${revelarOponente}`} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={revelarOponente} bloqueada={true} />))}
+        {/* ÁREA DOS ADVERSÁRIOS (ESQUERDA E DIREITA) */}
+        <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "flex-start", padding: "0 4px" }}>
+          
+          {/* JOGADOR 2 (ESQUERDA) */}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "2px", width: "30%" }}>
+            <div style={{ fontSize: "10px", opacity: 0.8 }}>👤 Jogador 2</div>
+            <div style={{ display: "flex", gap: "2px" }}>
+              <div style={{ width: "22px", height: "32px", background: "#1e3a8a", borderRadius: "4px", border: "1px solid #93c5fd", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", color: "#93c5fd" }}>★</div>
+              <div style={{ width: "22px", height: "32px", background: "#1e3a8a", borderRadius: "4px", border: "1px solid #93c5fd", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", color: "#93c5fd" }}>★</div>
+            </div>
+          </div>
+
+          {/* OPONENTE CENTRAL (BOT) - Mantido como referência principal */}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "2px", width: "40%" }}>
+            <div style={{ fontSize: "10px", opacity: 0.8 }}>🤖 Bot Central {botPensando && "🤔"}</div>
+            <div style={{ display: "flex", gap: "2px" }}>
+              {maoOponente.map((carta, index) => (
+                <Carta key={`${index}-${revelarOponente}`} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={revelarOponente} bloqueada={true} pequena={true} />
+              ))}
+            </div>
+          </div>
+
+          {/* JOGADOR 3 (DIREITA) */}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "2px", width: "30%" }}>
+            <div style={{ fontSize: "10px", opacity: 0.8 }}>👤 Jogador 3</div>
+            <div style={{ display: "flex", gap: "2px" }}>
+              <div style={{ width: "22px", height: "32px", background: "#1e3a8a", borderRadius: "4px", border: "1px solid #93c5fd", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", color: "#93c5fd" }}>★</div>
+              <div style={{ width: "22px", height: "32px", background: "#1e3a8a", borderRadius: "4px", border: "1px solid #93c5fd", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", color: "#93c5fd" }}>★</div>
+            </div>
           </div>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px", background: "rgba(0,0,0,0.2)", padding: "6px", borderRadius: "12px", minHeight: "70px", justifyContent: "center", width: "100%" }}>
+        {/* ÁREA DA MESA (COMUNITÁRIAS) */}
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px", background: "rgba(0,0,0,0.2)", padding: "6px", borderRadius: "12px", minHeight: "60px", justifyContent: "center", width: "100%" }}>
           <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>Mesa</div>
           <div style={{ display: "flex", gap: "4px" }}>
-            {mesa.map((carta, index) => { if (index >= cartasNaMesa) return null; return <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} pequena={true} />; })}
-            {cartasNaMesa === 0 && <div style={{ height: "60px", display: "flex", alignItems: "center", justifyContent: "center", opacity: 0.3, fontSize: "10px" }}>Aguardando Flop...</div>}
+            {mesa.map((carta, index) => {
+              if (index >= cartasNaMesa) return null; 
+              return <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} pequena={true} />;
+            })}
+            {cartasNaMesa === 0 && <div style={{ height: "50px", display: "flex", alignItems: "center", justifyContent: "center", opacity: 0.3, fontSize: "10px" }}>Aguardando Flop...</div>}
           </div>
         </div>
 
+        {/* SUAS CARTAS (JOGADOR 1 - EMBAIXO) */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
           <div style={{ display: "flex", gap: "4px" }}>
-            {maoJogador.map((carta, index) => (<Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} />))}
+            {maoJogador.map((carta, index) => (
+              <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} />
+            ))}
           </div>
-          <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>Você</div>
+          <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>👤 Você (Jogador 1)</div>
         </div>
 
-        <button onClick={apostarMoeda} disabled={turno !== "jogador" || fimDeJogo || saldo < 10} style={{ width: "32px", height: "32px", borderRadius: "50%", background: "#f59e0b", border: "2px dashed #fef3c7", color: "#111827", fontSize: "10px", fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "center", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? "pointer" : "default", opacity: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? 1 : 0.5, boxShadow: "0 4px 6px rgba(0,0,0,0.3)" }}>+$10</button>
-
+        {/* BOTÃO DE APOSTA RÁPIDA E BOTÕES DE AÇÃO */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", width: "100%" }}>
-          <div style={{ fontSize: "12px", color: "#fcd34d", height: "32px", fontWeight: "bold", textAlign: "center", lineHeight: "1.2" }}>{mensagem}</div>
-
-          <div style={{ display: "flex", gap: "4px", justifyContent: "center", flexWrap: "wrap" }}>
-            <button onClick={fold} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #ef4444", background: "transparent", color: (turno === "jogador" && !fimDeJogo) ? "#ef4444" : "#555", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#ef4444" : "#555" }}>Fold</button>
-            
-            {saldo >= apostaAtual ? (
-              <button onClick={pagar} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #9ca3af", background: apostaAtual > 0 ? "#9ca3af" : "transparent", color: apostaAtual > 0 ? "#111827" : ((turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555"), fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555" }}>{apostaAtual > 0 ? `Pagar $${apostaAtual}` : "Check"}</button>
-            ) : (
-              <button onClick={allIn} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #f97316", background: "#f97316", color: "#111827", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default" }}>🔥 All-In (${saldo})</button>
-            )}
-
-            <button onClick={raise} disabled={turno !== "jogador" || fimDeJogo || saldo < 50} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #3b82f6", background: "transparent", color: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "#3b82f6" : "#555", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "#3b82f6" : "#555" }}>Raise $50</button>
+          
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <button onClick={apostarMoeda} disabled={turno !== "jogador" || fimDeJogo || saldo < 10} style={{ width: "28px", height: "28px", borderRadius: "50%", background: "#f59e0b", border: "2px dashed #fef3c7", color: "#111827", fontSize: "9px", fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "center", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? "pointer" : "default", opacity: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? 1 : 0.5 }}>+$10</button>
+            <div style={{ fontSize: "11px", color: "#fcd34d", height: "28px", fontWeight: "bold", textAlign: "center", lineHeight: "1.2", flex: 1 }}>{mensagem}</div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "4px" }}>
-            {saldo <= 0 ? (
-               <button onClick={recarregarSaldo} style={{ padding: "8px 16px", borderRadius: "999px", border: "none", background: "#f59e0b", color: "#111827", fontWeight: "bold", fontSize: "13px", cursor: "pointer" }}>Recarregar</button>
+          <div style={{ display: "flex", gap: "4px", justifyContent: "center", flexWrap: "wrap" }}>
+            <button onClick={fold} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 10px", borderRadius: "999px", border: "1px solid #ef4444", background: "transparent", color: (turno === "jogador" && !fimDeJogo) ? "#ef4444" : "#555", fontWeight: "bold", fontSize: "10px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#ef4444" : "#555" }}>Fold</button>
+            
+            {saldo >= apostaAtual ? (
+              <button onClick={pagar} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 10px", borderRadius: "999px", border: "1px solid #9ca3af", background: apostaAtual > 0 ? "#9ca3af" : "transparent", color: apostaAtual > 0 ? "#111827" : ((turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555"), fontWeight: "bold", fontSize: "10px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555" }}>{apostaAtual > 0 ? `Pagar $${apostaAtual}` : "Check"}</button>
             ) : (
-               <button onClick={novaMao} disabled={!fimDeJogo} style={{ padding: "8px 16px", borderRadius: "999px", border: "none", background: fimDeJogo ? "#10b981" : "#4b5563", color: "#ffffff", fontWeight: "bold", fontSize: "13px", cursor: fimDeJogo ? "pointer" : "default", opacity: fimDeJogo ? 1 : 0.6 }}>Nova Mão</button>
+              <button onClick={allIn} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 10px", borderRadius: "999px", border: "1px solid #f97316", background: "#f97316", color: "#111827", fontWeight: "bold", fontSize: "10px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default" }}>🔥 All-In (${saldo})</button>
             )}
 
-            <div style={{ display: "flex", alignItems: "center", gap: "4px", background: "rgba(0,0,0,0.3)", padding: "4px 10px", borderRadius: "999px", border: "1px solid #10b981" }}>
-              <span style={{ fontSize: "14px" }}>🪙</span>
-              <span style={{ fontSize: "13px", fontWeight: "bold", color: "#10b981" }}>${saldo}</span>
-            </div>
+            <button onClick={raise} disabled={turno !== "jogador" || fimDeJogo || saldo < 50} style={{ padding: "6px 10px", borderRadius: "999px", border: "1px solid #3b82f6", background: "transparent", color: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "#3b82f6" : "#555", fontWeight: "bold", fontSize: "10px", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "#3b82f6" : "#555" }}>Raise $50</button>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "2px" }}>
+            {saldo <= 0 ? (
+               <button onClick={recarregarSaldo} style={{ padding: "8px 12px", borderRadius: "999px", border: "none", background: "#f59e0b", color: "#111827", fontWeight: "bold", fontSize: "12px", cursor: "pointer" }}>Recarregar</button>
+            ) : (
+               <button onClick={novaMao} disabled={!fimDeJogo} style={{ padding: "8px 12px", borderRadius: "999px", border: "none", background: fimDeJogo ? "#10b981" : "#4b5563", color: "#ffffff", fontWeight: "bold", fontSize: "12px", cursor: fimDeJogo ? "pointer" : "default", opacity: fimDeJogo ? 1 : 0.6 }}>Nova Mão</button>
+            )}
           </div>
         </div>
       </div>
