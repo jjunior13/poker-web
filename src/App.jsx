@@ -16,6 +16,7 @@ export default function App() {
   const [tela, setTela] = useState("loading");
   const [sala, setSala] = useState(null);
   const [codigoInput, setCodigoInput] = useState("");
+  const [salasAbertas, setSalasAbertas] = useState([]); // Lista de salas no Lobby
   
   // Estados do Multiplayer
   const [mesa, setMesa] = useState(null);
@@ -28,8 +29,11 @@ export default function App() {
   const [soloMesa, setSoloMesa] = useState([]);
   const [soloFase, setSoloFase] = useState(0);
   const [soloPote, setSoloPote] = useState(0);
+  const [soloAposta, setSoloAposta] = useState(0);
   const [soloMsg, setSoloMsg] = useState("");
+  const [soloFim, setSoloFim] = useState(false);
 
+  // Efeito para carregar autenticação
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) { setUsuario(session.user); buscarJogador(session.user); }
@@ -41,6 +45,18 @@ export default function App() {
     });
     return () => authListener.subscription.unsubscribe();
   }, []);
+
+  // Efeito para buscar salas abertas no Lobby
+  useEffect(() => {
+    if (tela !== "lobby") return;
+    const buscarSalas = async () => {
+      const { data } = await supabase.from('mesas').select('codigo, status').eq('status', 'aguardando');
+      if (data) setSalasAbertas(data);
+    };
+    buscarSalas();
+    const sub = supabase.channel('lobby_salas').on('postgres_changes', { event: '*', schema: 'public', table: 'mesas' }, () => buscarSalas()).subscribe();
+    return () => { supabase.removeChannel(sub); };
+  }, [tela]);
 
   async function buscarJogador(authUser) {
     try {
@@ -71,7 +87,7 @@ export default function App() {
     setUsuario(null); setJogadorId(null); setTela("auth"); setSala(null);
   }
 
-  // --- MODO SOLO (CORRIGIDO) ---
+  // --- MODO SOLO (BOT) ---
   function jogarContraBot() {
     const baralho = criarBaralho();
     setSoloMaoJogador([baralho[0], baralho[1]]);
@@ -79,6 +95,8 @@ export default function App() {
     setSoloMesa([baralho[4], baralho[5], baralho[6], baralho[7], baralho[8]]);
     setSoloFase(0);
     setSoloPote(0);
+    setSoloAposta(0);
+    setSoloFim(false);
     setSoloMsg("Pré-Flop: O que você vai fazer?");
     setSala({ id: "local", codigo: "MODO SOLO", isBot: true });
     setTela("mesa");
@@ -87,13 +105,18 @@ export default function App() {
   function acaoBot(tipo) {
     if (tipo === "fold") {
       setSoloMsg("Você desistiu. O bot levou o pote.");
+      setSoloFim(true);
       return;
     }
+    
+    let novoPote = soloPote;
+    if (tipo === "pagar") novoPote += soloAposta;
+    if (tipo === "raise") novoPote += 10;
+    
     let novaFase = soloFase === 0 ? 3 : (soloFase === 3 ? 4 : (soloFase === 4 ? 5 : 5));
-    let novoPote = soloPote + (tipo === "raise" ? 30 : 10);
     setSoloFase(novaFase);
     setSoloPote(novoPote);
-    setSoloMsg("Sua vez novamente...");
+    setSoloAposta(0);
     
     if (novaFase === 5) {
        const resJ = avaliarMao([...soloMaoJogador, ...soloMesa]);
@@ -101,39 +124,25 @@ export default function App() {
        if (resJ.forca > resO.forca) setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`);
        else if (resO.forca > resJ.forca) setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
        else setSoloMsg("🤝 Empate!");
+       setSoloFim(true);
+    } else {
+       setSoloMsg("Sua vez novamente...");
     }
   }
 
-  // --- MULTIPLAYER (CORRIGIDO) ---
+  // --- MULTIPLAYER ---
   async function criarSalaMultiplayer() {
     try {
       const codigo = Math.random().toString(36).substring(2, 8).toUpperCase();
       
       const { data: mesaData, error: erroMesa } = await supabase.from('mesas').insert([{ 
-        codigo: codigo, 
-        status: 'aguardando',
-        pote: 0,
-        cartas_mesa: 0,
-        aposta_atual: 0,
-        turno_assento: 1,
-        baralho: []
+        codigo: codigo, status: 'aguardando', pote: 0, cartas_mesa: 0, aposta_atual: 0, turno_assento: 1, baralho: []
       }]).select().single();
-      
       if (erroMesa) throw erroMesa;
 
-      const { error: erroJogador } = await supabase.from('jogadores_mesa').insert([{ 
-        mesa_id: mesaData.id, 
-        jogador_id: jogadorId, 
-        nome: usuario.user_metadata.nome || "Jogador", 
-        assento: 1, 
-        is_bot: false,
-        mao: [],
-        desistiu: false,
-        saldo: 100,
-        aposta_rodada: 0
+      await supabase.from('jogadores_mesa').insert([{ 
+        mesa_id: mesaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento: 1, is_bot: false, mao: [], desistiu: false, saldo: 100, aposta_rodada: 0
       }]);
-
-      if (erroJogador) throw erroJogador;
 
       setSala({ id: mesaData.id, codigo: mesaData.codigo, isBot: false });
       setMeuAssento(1);
@@ -143,29 +152,21 @@ export default function App() {
     }
   }
 
-  async function entrarNaSala() {
-    if (!codigoInput) return;
+  async function entrarNaSala(codigoSala) {
+    const codigo = codigoSala || codigoInput;
+    if (!codigo) return;
     try {
-      const { data: mesaData } = await supabase.from('mesas').select('*').eq('codigo', codigoInput.toUpperCase()).single();
+      const { data: mesaData } = await supabase.from('mesas').select('*').eq('codigo', codigo.toUpperCase()).single();
       if (!mesaData) return alert("Mesa não encontrada.");
 
       const { data: jogadoresAtuais } = await supabase.from('jogadores_mesa').select('*').eq('mesa_id', mesaData.id);
       if (jogadoresAtuais.length >= 3) return alert("Mesa cheia.");
       if (jogadoresAtuais.find(j => j.jogador_id === jogadorId)) return alert("Você já está nesta mesa.");
 
-      let assento = 2; 
-      if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
+      let assento = 2; if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
 
       await supabase.from('jogadores_mesa').insert([{ 
-        mesa_id: mesaData.id, 
-        jogador_id: jogadorId, 
-        nome: usuario.user_metadata.nome || "Jogador", 
-        assento: assento,
-        is_bot: false,
-        mao: [],
-        desistiu: false,
-        saldo: 100,
-        aposta_rodada: 0
+        mesa_id: mesaData.id, jogador_id: jogadorId, nome: usuario.user_metadata.nome || "Jogador", assento: assento, is_bot: false, mao: [], desistiu: false, saldo: 100, aposta_rodada: 0
       }]);
 
       setSala({ id: mesaData.id, codigo: mesaData.codigo, isBot: false });
@@ -178,7 +179,6 @@ export default function App() {
 
   useEffect(() => {
     if (!sala || sala.isBot) return;
-
     async function syncData() {
       const { data: m } = await supabase.from('mesas').select('*').eq('id', sala.id).single();
       if (m) setMesa(m);
@@ -186,12 +186,10 @@ export default function App() {
       if (js) setJogadores(js);
     }
     syncData();
-
     const channel = supabase.channel(`mesa_${sala.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mesas', filter: `id=eq.${sala.id}` }, (payload) => setMesa(payload.new))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'jogadores_mesa', filter: `mesa_id=eq.${sala.id}` }, () => syncData())
       .subscribe();
-
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
@@ -254,12 +252,28 @@ export default function App() {
       <Logo size={80} />
       <p style={{ margin: "16px 0", fontSize: "14px", opacity: 0.8 }}>Olá, {usuario.user_metadata?.nome || usuario.email}</p>
       
-      <div style={{ background: "#1f2937", padding: "20px", borderRadius: "12px", width: "100%", maxWidth: "300px", display: "flex", flexDirection: "column", gap: "12px" }}>
+      <div style={{ background: "#1f2937", padding: "20px", borderRadius: "12px", width: "100%", maxWidth: "320px", display: "flex", flexDirection: "column", gap: "12px" }}>
         <button onClick={jogarContraBot} style={{ padding: "14px", borderRadius: "8px", border: "none", background: "linear-gradient(135deg, #10b981, #047857)", color: "#fff", fontWeight: "bold", fontSize: "16px" }}>🤖 Jogar contra o Poker Web</button>
-        <div style={{ textAlign: "center", fontSize: "12px", opacity: 0.5 }}>MULTIPLAYER</div>
+        
+        <div style={{ textAlign: "center", fontSize: "12px", opacity: 0.5, margin: "8px 0" }}>MULTIPLAYER</div>
+        
         <button onClick={criarSalaMultiplayer} style={{ padding: "14px", borderRadius: "8px", border: "none", background: "#3b82f6", color: "#fff", fontWeight: "bold", fontSize: "16px" }}>Criar Sala com Amigos</button>
-        <input type="text" placeholder="Código da Sala" value={codigoInput} onChange={e => setCodigoInput(e.target.value.toUpperCase())} maxLength={6} style={{ padding: "10px", borderRadius: "8px", border: "none", textAlign: "center", letterSpacing: "2px", textTransform: "uppercase" }} />
-        <button onClick={entrarNaSala} style={{ padding: "10px", borderRadius: "8px", border: "none", background: "#4b5563", color: "#fff", fontWeight: "bold" }}>Entrar em Mesa</button>
+        
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
+          <input type="text" placeholder="Código da Sala" value={codigoInput} onChange={e => setCodigoInput(e.target.value.toUpperCase())} maxLength={6} style={{ padding: "10px", borderRadius: "8px", border: "none", textAlign: "center", letterSpacing: "2px", textTransform: "uppercase" }} />
+          <button onClick={() => entrarNaSala()} style={{ padding: "10px", borderRadius: "8px", border: "none", background: "#4b5563", color: "#fff", fontWeight: "bold" }}>Entrar com Código</button>
+        </div>
+
+        {salasAbertas.length > 0 && (
+          <div style={{ marginTop: "10px" }}>
+            <p style={{ fontSize: "12px", opacity: 0.6, marginBottom: "6px" }}>Salas Abertas:</p>
+            {salasAbertas.map(s => (
+               <button key={s.codigo} onClick={() => entrarNaSala(s.codigo)} style={{ display: "block", width: "100%", padding: "10px", marginBottom: "6px", borderRadius: "6px", border: "1px solid #10b981", background: "transparent", color: "#10b981", fontWeight: "bold", fontSize: "13px" }}>
+                 Entrar na Mesa {s.codigo}
+               </button>
+            ))}
+          </div>
+        )}
       </div>
       <button onClick={deslogar} style={{ marginTop: "20px", background: "none", border: "none", color: "#ef4444", textDecoration: "underline" }}>Sair da conta</button>
     </div>
@@ -362,12 +376,21 @@ export default function App() {
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", width: "100%", marginTop: "auto" }}>
           <div style={{ fontSize: "13px", color: "#fcd34d", fontWeight: "bold" }}>{soloMsg}</div>
-          <div style={{ display: "flex", gap: "8px" }}>
-            <button onClick={() => acaoBot("fold")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold" }}>Fold</button>
-            <button onClick={() => acaoBot("pagar")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold" }}>Check/Pagar</button>
-            <button onClick={() => acaoBot("raise")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>Raise</button>
-          </div>
-          <button onClick={() => { setSala(null); setTela("lobby"); }} style={{ padding: "8px 16px", borderRadius: "20px", background: "#ef4444", color: "#fff", border: "none", fontWeight: "bold", fontSize: "12px", marginTop: "10px" }}>Sair da Mesa</button>
+          
+          {soloFim ? (
+             <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
+                <button onClick={jogarContraBot} style={{ padding: "12px 20px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold" }}>Nova Mão</button>
+                <button onClick={() => { setSala(null); setTela("lobby"); }} style={{ padding: "12px 20px", borderRadius: "20px", background: "#ef4444", color: "#fff", border: "none", fontWeight: "bold" }}>Sair</button>
+             </div>
+          ) : (
+             <div style={{ display: "flex", gap: "8px" }}>
+                <button onClick={() => acaoBot("fold")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold" }}>Fold</button>
+                <button onClick={() => acaoBot("pagar")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold" }}>Check/Pagar</button>
+                <button onClick={() => acaoBot("raise")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>Raise</button>
+             </div>
+          )}
+          
+          {soloFim && <button onClick={() => { setSala(null); setTela("lobby"); }} style={{ padding: "8px 16px", borderRadius: "20px", background: "#ef4444", color: "#fff", border: "none", fontWeight: "bold", fontSize: "12px", marginTop: "10px" }}>Sair da Mesa</button>}
         </div>
       </div>
     </div>
