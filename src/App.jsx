@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import Carta from "./Carta";
+import { supabase } from "./supabaseClient";
 
 const valoresOrdem = { "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "10": 10, "J": 11, "Q": 12, "K": 13, "A": 14 };
 
@@ -83,71 +84,72 @@ function avaliarMao(cartas) {
   return { forca: 0, nome: "Carta Alta", desempate: obterValoresOrdenados(cartas) };
 }
 
-// --- INICIALIZAÇÃO DO ESTADO COM CACHE ---
-const estadoInicial = () => {
-  const salvo = localStorage.getItem("pokerState");
-  if (salvo) {
-    return JSON.parse(salvo);
-  }
-  return {
-    saldo: 100,
-    apostaRodada: 0,
-    maoJogador: [],
-    maoOponente: [],
-    mesa: [],
-    cartasNaMesa: 0,
-    pote: 0,
-    mensagem: "Clique em 'Nova Mão' para começar!",
-    revelarOponente: false,
-    turno: "jogador",
-    apostaAtual: 0,
-    fimDeJogo: true // Começa como TRUE para permitir a primeira mão
-  };
-};
-
 export default function App() {
-  const [estado, setEstado] = useState(estadoInicial);
+  const [carregando, setCarregando] = useState(true);
+  const [jogadorId, setJogadorId] = useState(null);
+  const [estado, setEstado] = useState({
+    saldo: 100, apostaRodada: 0, maoJogador: [], maoOponente: [], mesa: [], cartasNaMesa: 0, pote: 0, mensagem: "Carregando...", revelarOponente: false, turno: "jogador", apostaAtual: 0, fimDeJogo: true
+  });
   const [botPensando, setBotPensando] = useState(false);
 
   const { saldo, apostaRodada, maoJogador, maoOponente, mesa, cartasNaMesa, pote, mensagem, revelarOponente, turno, apostaAtual, fimDeJogo } = estado;
 
+  // Carrega os dados do Supabase ao iniciar
+  useEffect(() => {
+    async function carregarJogador() {
+      let id = localStorage.getItem("poker_jogador_id");
+      
+      if (!id) {
+        // Cria um novo jogador no banco se não existir localmente
+        const { data, error } = await supabase.from('jogadores').insert([{ nome: 'Jogador ' + Math.floor(Math.random() * 1000), saldo: 100 }]).select().single();
+        if (data) {
+          id = data.id;
+          localStorage.setItem("poker_jogador_id", id);
+        }
+      }
+      
+      if (id) {
+        setJogadorId(id);
+        const { data } = await supabase.from('jogadores').select('saldo').eq('id', id).single();
+        if (data) {
+           setEstado(prev => ({ ...prev, saldo: data.saldo, mensagem: "Clique em 'Nova Mão' para começar!" }));
+        }
+      }
+      setCarregando(false);
+    }
+    carregarJogador();
+  }, []);
+
+  // Função para salvar o saldo no banco de dados sempre que mudar
+  async function salvarSaldoNoBanco(novoSaldo) {
+    if (jogadorId) {
+      await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
+    }
+  }
+
   const atualizarEstado = (novosDados) => {
     setEstado(prev => {
       const novoEstado = { ...prev, ...novosDados };
-      localStorage.setItem("pokerState", JSON.stringify(novoEstado));
+      
+      // Se o saldo mudou, salva no banco
+      if (novosDados.saldo !== undefined && novosDados.saldo !== prev.saldo) {
+        salvarSaldoNoBanco(novosDados.saldo);
+      }
       return novoEstado;
     });
   };
 
-  // Na primeira carga, se não houver cartas e o jogo acabou, distribui a primeira mão
-  useEffect(() => {
-    if (maoJogador.length === 0 && saldo > 0) {
-      iniciarNovaMao();
-    }
-  }, []);
-
-  // Função real que embaralha e dá as cartas
   function iniciarNovaMao() {
     const novoBaralho = criarBaralho();
     atualizarEstado({
-      maoJogador: [novoBaralho[0], novoBaralho[1]],
-      maoOponente: [novoBaralho[2], novoBaralho[3]],
-      mesa: [novoBaralho[4], novoBaralho[5], novoBaralho[6], novoBaralho[7], novoBaralho[8]],
-      cartasNaMesa: 0,
-      pote: 0,
-      apostaRodada: 0,
-      apostaAtual: 0,
-      turno: "jogador",
-      revelarOponente: false,
-      fimDeJogo: false, // TRAVA O JOGO
-      mensagem: "Pré-Flop: O que você vai fazer?"
+      maoJogador: [novoBaralho[0], novoBaralho[1]], maoOponente: [novoBaralho[2], novoBaralho[3]], mesa: [novoBaralho[4], novoBaralho[5], novoBaralho[6], novoBaralho[7], novoBaralho[8]],
+      cartasNaMesa: 0, pote: 0, apostaRodada: 0, apostaAtual: 0, turno: "jogador", revelarOponente: false, fimDeJogo: false, mensagem: "Pré-Flop: O que você vai fazer?"
     });
     setTimeout(somCarta, 100);
   }
 
-  // Função que o botão chama
   function novaMao() {
-    if (!fimDeJogo) return; // TRAVA DE SEGURANÇA: Se o jogo não acabou, não faz nada
+    if (!fimDeJogo) return;
     if (saldo <= 0) { atualizarEstado({ mensagem: "Você faliu! Clique em Recarregar." }); return; }
     iniciarNovaMao();
   }
@@ -157,7 +159,7 @@ export default function App() {
   }
 
   function finalizarRodada(jogadorGanhou, textoMotivo) {
-    atualizarEstado({ fimDeJogo: true, revelarOponente: true }); // DESTRAVA O JOGO
+    atualizarEstado({ fimDeJogo: true, revelarOponente: true });
     setTimeout(somCarta, 100);
 
     if (jogadorGanhou) {
@@ -172,19 +174,13 @@ export default function App() {
   }
 
   function avancarFase() {
-    if (cartasNaMesa === 0) {
-      atualizarEstado({ cartasNaMesa: 3, mensagem: "Flop! O que você faz?" }); setTimeout(somCarta, 100);
-    } else if (cartasNaMesa === 3) {
-      atualizarEstado({ cartasNaMesa: 4, mensagem: "Turn! O que você faz?" }); setTimeout(somCarta, 100);
-    } else if (cartasNaMesa === 4) {
-      atualizarEstado({ cartasNaMesa: 5, mensagem: "River! Hora do Showdown!" }); setTimeout(somCarta, 100);
-    } else if (cartasNaMesa === 5) {
-      const cartasJ = [...maoJogador, ...mesa];
-      const cartasO = [...maoOponente, ...mesa];
-      const resJ = avaliarMao(cartasJ);
-      const resO = avaliarMao(cartasO);
+    if (cartasNaMesa === 0) { atualizarEstado({ cartasNaMesa: 3, mensagem: "Flop! O que você faz?" }); setTimeout(somCarta, 100); }
+    else if (cartasNaMesa === 3) { atualizarEstado({ cartasNaMesa: 4, mensagem: "Turn! O que você faz?" }); setTimeout(somCarta, 100); }
+    else if (cartasNaMesa === 4) { atualizarEstado({ cartasNaMesa: 5, mensagem: "River! Hora do Showdown!" }); setTimeout(somCarta, 100); }
+    else if (cartasNaMesa === 5) {
+      const cartasJ = [...maoJogador, ...mesa]; const cartasO = [...maoOponente, ...mesa];
+      const resJ = avaliarMao(cartasJ); const resO = avaliarMao(cartasO);
       let jogadorGanhou = false; let oponenteGanhou = false;
-
       if (resJ.forca > resO.forca) jogadorGanhou = true;
       else if (resO.forca > resJ.forca) oponenteGanhou = true;
       else {
@@ -208,46 +204,22 @@ export default function App() {
       setBotPensando(false);
       const cartasBot = [...maoOponente, ...mesa.slice(0, cartasNaMesa)];
       const forca = forcaDaMao(cartasBot);
-      
-      if (forca >= 3) {
-        atualizarEstado({ pote: pote + 30, mensagem: "🤖 Bot: 'Aumento para $30!'", apostaAtual: 30, turno: "jogador" });
-        somAposta();
-      } else if (forca === 2 || Math.random() > 0.4) {
-        atualizarEstado({ mensagem: "🤖 Bot: 'Mesa' (Aposta igualada)." });
-        avancarFase(); 
-      } else {
-        finalizarRodada(true, "🤖 Bot desistiu (Fold).");
-        atualizarEstado({ turno: "fim" });
-      }
+      if (forca >= 3) { atualizarEstado({ pote: pote + 30, mensagem: "🤖 Bot: 'Aumento para $30!'", apostaAtual: 30, turno: "jogador" }); somAposta(); }
+      else if (forca === 2 || Math.random() > 0.4) { atualizarEstado({ mensagem: "🤖 Bot: 'Mesa' (Aposta igualada)." }); avancarFase(); }
+      else { finalizarRodada(true, "🤖 Bot desistiu (Fold)."); atualizarEstado({ turno: "fim" }); }
     }, 1200);
   }
 
-  function apostarMoeda() {
-    if (turno !== "jogador" || saldo < 10 || fimDeJogo) return;
-    atualizarEstado({ saldo: saldo - 10, apostaRodada: apostaRodada + 10, pote: pote + 10 });
-    somAposta();
-  }
-
-  function raise() {
-    if (turno !== "jogador" || saldo < 50 || fimDeJogo) return;
-    atualizarEstado({ saldo: saldo - 50, apostaRodada: apostaRodada + 50, pote: pote + 50, apostaAtual: 50, mensagem: "Você aumentou em $50! Vez do bot.", turno: "bot" });
-    somAposta();
-    jogadaDoBot();
-  }
-
+  function apostarMoeda() { if (turno !== "jogador" || saldo < 10 || fimDeJogo) return; atualizarEstado({ saldo: saldo - 10, apostaRodada: apostaRodada + 10, pote: pote + 10 }); somAposta(); }
+  function raise() { if (turno !== "jogador" || saldo < 50 || fimDeJogo) return; atualizarEstado({ saldo: saldo - 50, apostaRodada: apostaRodada + 50, pote: pote + 50, apostaAtual: 50, mensagem: "Você aumentou em $50! Vez do bot.", turno: "bot" }); somAposta(); jogadaDoBot(); }
   function allIn() {
     if (turno !== "jogador" || fimDeJogo) return;
     const valorAllIn = saldo;
-    atualizarEstado({ saldo: 0, apostaRodada: apostaRodada + valorAllIn, pote: pote + valorAllIn, apostaAtual: 0, mensagem: `🔥 Você deu ALL-IN de $${valorAllIn}! O bot aceitou.` });
-    somAposta();
-    atualizarEstado({ cartasNaMesa: 5 }); 
+    atualizarEstado({ saldo: 0, apostaRodada: apostaRodada + valorAllIn, pote: pote + valorAllIn, apostaAtual: 0, mensagem: `🔥 Você deu ALL-IN de $${valorAllIn}! O bot aceitou.` }); somAposta(); atualizarEstado({ cartasNaMesa: 5 }); 
     setTimeout(() => {
-       const cartasJ = [...maoJogador, ...mesa];
-       const cartasO = [...maoOponente, ...mesa];
-       const resJ = avaliarMao(cartasJ);
-       const resO = avaliarMao(cartasO);
+       const cartasJ = [...maoJogador, ...mesa]; const cartasO = [...maoOponente, ...mesa];
+       const resJ = avaliarMao(cartasJ); const resO = avaliarMao(cartasO);
        let jogadorGanhou = false; let oponenteGanhou = false;
- 
        if (resJ.forca > resO.forca) jogadorGanhou = true;
        else if (resO.forca > resJ.forca) oponenteGanhou = true;
        else {
@@ -262,24 +234,17 @@ export default function App() {
        else finalizarRodada(true, `🤝 Empate no ALL-IN! O pote foi devolvido.`);
     }, 1000);
   }
-
   function pagar() {
     if (turno !== "jogador" || fimDeJogo) return;
     if (apostaAtual > 0) {
       if (saldo < apostaAtual) { atualizarEstado({ mensagem: "Saldo insuficiente! Você pode dar All-In." }); return; }
-      atualizarEstado({ saldo: saldo - apostaAtual, apostaRodada: apostaRodada + apostaAtual, pote: pote + apostaAtual, apostaAtual: 0, mensagem: "Você pagou a aposta do bot." });
-      somAposta();
-      avancarFase();
-    } else {
-      atualizarEstado({ mensagem: "Você deu Check. Vez do bot.", turno: "bot" });
-      setTimeout(() => { jogadaDoBot(); }, 100);
-    }
+      atualizarEstado({ saldo: saldo - apostaAtual, apostaRodada: apostaRodada + apostaAtual, pote: pote + apostaAtual, apostaAtual: 0, mensagem: "Você pagou a aposta do bot." }); somAposta(); avancarFase();
+    } else { atualizarEstado({ mensagem: "Você deu Check. Vez do bot.", turno: "bot" }); setTimeout(() => { jogadaDoBot(); }, 100); }
   }
+  function fold() { if (fimDeJogo) return; finalizarRodada(false, "Você desistiu (Fold)."); atualizarEstado({ turno: "fim" }); }
 
-  function fold() {
-    if (fimDeJogo) return;
-    finalizarRodada(false, "Você desistiu (Fold).");
-    atualizarEstado({ turno: "fim" });
+  if (carregando) {
+     return <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>Conectando ao Banco de Dados...</div>;
   }
 
   return (
@@ -294,35 +259,26 @@ export default function App() {
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
           <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>Oponente {botPensando && "🤔"}</div>
           <div style={{ display: "flex", gap: "4px" }}>
-            {maoOponente.map((carta, index) => (
-              <Carta key={`${index}-${revelarOponente}`} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={revelarOponente} bloqueada={true} />
-            ))}
+            {maoOponente.map((carta, index) => (<Carta key={`${index}-${revelarOponente}`} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={revelarOponente} bloqueada={true} />))}
           </div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px", background: "rgba(0,0,0,0.2)", padding: "6px", borderRadius: "12px", minHeight: "70px", justifyContent: "center", width: "100%" }}>
           <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>Mesa</div>
           <div style={{ display: "flex", gap: "4px" }}>
-            {mesa.map((carta, index) => {
-              if (index >= cartasNaMesa) return null; 
-              return <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} pequena={true} />;
-            })}
+            {mesa.map((carta, index) => { if (index >= cartasNaMesa) return null; return <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} pequena={true} />; })}
             {cartasNaMesa === 0 && <div style={{ height: "60px", display: "flex", alignItems: "center", justifyContent: "center", opacity: 0.3, fontSize: "10px" }}>Aguardando Flop...</div>}
           </div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
           <div style={{ display: "flex", gap: "4px" }}>
-            {maoJogador.map((carta, index) => (
-              <Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} />
-            ))}
+            {maoJogador.map((carta, index) => (<Carta key={index} valor={carta.valor} naipe={carta.naipe} cor={carta.cor} inicialVirada={true} bloqueada={true} />))}
           </div>
           <div style={{ fontSize: "10px", opacity: 0.7, textTransform: "uppercase", letterSpacing: "1px" }}>Você</div>
         </div>
 
-        <button onClick={apostarMoeda} disabled={turno !== "jogador" || fimDeJogo || saldo < 10} style={{ width: "32px", height: "32px", borderRadius: "50%", background: "#f59e0b", border: "2px dashed #fef3c7", color: "#111827", fontSize: "10px", fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "center", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? "pointer" : "default", opacity: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? 1 : 0.5, boxShadow: "0 4px 6px rgba(0,0,0,0.3)" }}>
-          +$10
-        </button>
+        <button onClick={apostarMoeda} disabled={turno !== "jogador" || fimDeJogo || saldo < 10} style={{ width: "32px", height: "32px", borderRadius: "50%", background: "#f59e0b", border: "2px dashed #fef3c7", color: "#111827", fontSize: "10px", fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "center", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? "pointer" : "default", opacity: (turno === "jogador" && !fimDeJogo && saldo >= 10) ? 1 : 0.5, boxShadow: "0 4px 6px rgba(0,0,0,0.3)" }}>+$10</button>
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", width: "100%" }}>
           <div style={{ fontSize: "12px", color: "#fcd34d", height: "32px", fontWeight: "bold", textAlign: "center", lineHeight: "1.2" }}>{mensagem}</div>
@@ -331,13 +287,9 @@ export default function App() {
             <button onClick={fold} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #ef4444", background: "transparent", color: (turno === "jogador" && !fimDeJogo) ? "#ef4444" : "#555", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#ef4444" : "#555" }}>Fold</button>
             
             {saldo >= apostaAtual ? (
-              <button onClick={pagar} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #9ca3af", background: apostaAtual > 0 ? "#9ca3af" : "transparent", color: apostaAtual > 0 ? "#111827" : ((turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555"), fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555" }}>
-                {apostaAtual > 0 ? `Pagar $${apostaAtual}` : "Check"}
-              </button>
+              <button onClick={pagar} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #9ca3af", background: apostaAtual > 0 ? "#9ca3af" : "transparent", color: apostaAtual > 0 ? "#111827" : ((turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555"), fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo) ? "#9ca3af" : "#555" }}>{apostaAtual > 0 ? `Pagar $${apostaAtual}` : "Check"}</button>
             ) : (
-              <button onClick={allIn} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #f97316", background: "#f97316", color: "#111827", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default" }}>
-                🔥 All-In (${saldo})
-              </button>
+              <button onClick={allIn} disabled={turno !== "jogador" || fimDeJogo} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #f97316", background: "#f97316", color: "#111827", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo) ? "pointer" : "default" }}>🔥 All-In (${saldo})</button>
             )}
 
             <button onClick={raise} disabled={turno !== "jogador" || fimDeJogo || saldo < 50} style={{ padding: "6px 12px", borderRadius: "999px", border: "1px solid #3b82f6", background: "transparent", color: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "#3b82f6" : "#555", fontWeight: "bold", fontSize: "11px", cursor: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "pointer" : "default", borderColor: (turno === "jogador" && !fimDeJogo && saldo >= 50) ? "#3b82f6" : "#555" }}>Raise $50</button>
@@ -347,7 +299,6 @@ export default function App() {
             {saldo <= 0 ? (
                <button onClick={recarregarSaldo} style={{ padding: "8px 16px", borderRadius: "999px", border: "none", background: "#f59e0b", color: "#111827", fontWeight: "bold", fontSize: "13px", cursor: "pointer" }}>Recarregar</button>
             ) : (
-               // TRAVA VISUAL: O botão só fica verde se fimDeJogo for true
                <button onClick={novaMao} disabled={!fimDeJogo} style={{ padding: "8px 16px", borderRadius: "999px", border: "none", background: fimDeJogo ? "#10b981" : "#4b5563", color: "#ffffff", fontWeight: "bold", fontSize: "13px", cursor: fimDeJogo ? "pointer" : "default", opacity: fimDeJogo ? 1 : 0.6 }}>Nova Mão</button>
             )}
 
