@@ -22,10 +22,11 @@ export default function App() {
   const [soloMesa, setSoloMesa] = useState([]);
   const [soloFase, setSoloFase] = useState(0);
   const [soloPote, setSoloPote] = useState(0);
+  const [soloAposta, setSoloAposta] = useState(0); // Controla a aposta atual
   const [soloMsg, setSoloMsg] = useState("");
   const [soloFim, setSoloFim] = useState(false);
   
-  // Saldo e Bônus
+  // Saldo
   const [saldo, setSaldo] = useState(0);
 
   useEffect(() => {
@@ -47,9 +48,8 @@ export default function App() {
       let { data, error } = await supabase.from('jogadores').select('id, saldo').eq('auth_id', authUser.id).single();
       if (error && error.code !== 'PGRST116') throw error;
       if (!data) {
-        // BÔNUS DE BOAS-VINDAS: Cria o jogador com 100 fichas
         const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
-        const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 100 }]).select().single();
+        const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 300 }]).select().single();
         if (novo) { setJogadorId(novo.id); setSaldo(novo.saldo); }
       } else { 
         setJogadorId(data.id); 
@@ -84,9 +84,9 @@ export default function App() {
 
   // --- MODO SOLO ---
   function jogarPokerWeb() {
-    if (saldo < 30) return; // Trava de segurança dupla
+    if (saldo < 30) return alert("Você precisa de pelo menos $30 para jogar.");
 
-    atualizarSaldoBanco(saldo - 30); // Cobra os blinds
+    atualizarSaldoBanco(saldo - 30); // Paga os blinds
 
     const baralho = criarBaralho();
     setSoloMaoJogador([baralho[0], baralho[1]]);
@@ -94,6 +94,7 @@ export default function App() {
     setSoloMesa([baralho[4], baralho[5], baralho[6], baralho[7], baralho[8]]);
     setSoloFase(0);
     setSoloPote(30);
+    setSoloAposta(20); // Big Blind inicial
     setSoloFim(false);
     setSoloMsg("Blinds pagos. Sua vez!");
     setSala({ id: "local", codigo: "MODO SOLO", isBot: true });
@@ -101,7 +102,7 @@ export default function App() {
     somCarta();
   }
 
-  async function acaoBot(tipo) {
+  function acaoBot(tipo) {
     somFicha();
     if (tipo === "fold") { setSoloMsg("Você desistiu."); setSoloFim(true); return; }
     
@@ -109,9 +110,20 @@ export default function App() {
     let novoPote = soloPote;
     let custoAcao = 0;
 
-    if (tipo === "pagar") { custoAcao = 20; novoPote += 20; }
-    else if (tipo === "raise") { custoAcao = 50; novoPote += 50; }
-    else if (tipo === "moeda10") { custoAcao = 10; novoPote += 10; }
+    // Lógica de custo das ações
+    if (tipo === "pagar") {
+      custoAcao = soloAposta; // Paga o que deve
+      novoPote += custoAcao;
+      setSoloAposta(0);
+    } else if (tipo === "raise") {
+      custoAcao = soloAposta + 50; // Paga o que deve + 50 de raise
+      novoPote += custoAcao;
+      setSoloAposta(50);
+    } else if (tipo === "moeda10") {
+      custoAcao = soloAposta + 10; // Paga o que deve + 10
+      novoPote += custoAcao;
+      setSoloAposta(10);
+    }
 
     if (saldo < custoAcao) return alert("Saldo insuficiente para essa ação!");
 
@@ -186,10 +198,7 @@ export default function App() {
         {saldo < 30 && (
           <div style={{ background: "#7f1d1d", padding: "10px", borderRadius: "8px", width: "100%", textAlign: "center" }}>
             <p style={{ fontSize: "12px", color: "#fca5a5", margin: 0 }}>
-              Você não tem saldo suficiente para jogar. (Mínimo: $30)
-            </p>
-            <p style={{ fontSize: "11px", color: "#fecaca", marginTop: "4px" }}>
-              Seu bônus de boas-vindas acabou.
+              Você não tem saldo suficiente (Mínimo: $30)
             </p>
           </div>
         )}
@@ -240,9 +249,9 @@ export default function App() {
           ) : (
              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }}>
                 <button onClick={() => acaoBot("fold")} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold" }}>Fold</button>
-                <button onClick={() => acaoBot("pagar")} disabled={saldo < 20} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: saldo >= 20 ? "#9ca3af" : "#555", fontWeight: "bold" }}>Check/Pagar</button>
-                <button onClick={() => acaoBot("raise")} disabled={saldo < 50} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: saldo >= 50 ? "#3b82f6" : "#555", fontWeight: "bold" }}>Raise $50</button>
-                <button onClick={() => acaoBot("moeda10")} disabled={saldo < 10} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #eab308", background: "transparent", color: saldo >= 10 ? "#eab308" : "#555", fontWeight: "bold" }}>+ $10</button>
+                <button onClick={() => acaoBot("pagar")} disabled={saldo < soloAposta} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: saldo >= soloAposta ? "#9ca3af" : "#555", fontWeight: "bold" }}>Check/Pagar</button>
+                <button onClick={() => acaoBot("raise")} disabled={saldo < soloAposta + 50} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: saldo >= soloAposta + 50 ? "#3b82f6" : "#555", fontWeight: "bold" }}>Raise $50</button>
+                <button onClick={() => acaoBot("moeda10")} disabled={saldo < soloAposta + 10} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #eab308", background: "transparent", color: saldo >= soloAposta + 10 ? "#eab308" : "#555", fontWeight: "bold" }}>🪙 + $10</button>
              </div>
           )}
           
