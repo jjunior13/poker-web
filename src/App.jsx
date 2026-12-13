@@ -208,10 +208,8 @@ export default function App() {
 
     await supabase.from('jogadores_mesa').update({ saldo: minhaInfo.saldo - custo, aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
     
-    // Passa para o assento do Bot (1)
     let prox = 1;
     
-    // LÓGICA CORRETA DE AVANÇO DE FASES
     let novaFase = mesa.cartas_mesa;
     if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3;
     else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4;
@@ -219,6 +217,7 @@ export default function App() {
 
     if (novaFase === 5) {
       await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
+      await finalizarJogo();
       return;
     }
 
@@ -248,7 +247,7 @@ export default function App() {
 
         if (tipoAcao === "fold") {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
-          let prox = 2; // Volta para o jogador
+          let prox = 2;
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
           if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
@@ -259,7 +258,7 @@ export default function App() {
         if (botInfo.saldo >= custo) {
           await supabase.from('jogadores_mesa').update({ saldo: botInfo.saldo - custo, aposta_rodada: tipoAcao === "pagar" ? mesa.aposta_atual : valorAposta }).eq('id', botInfo.id);
           
-          let prox = 2; // Volta para o jogador
+          let prox = 2;
           
           let novaFase = mesa.cartas_mesa;
           if (mesa.cartas_mesa === 0) novaFase = 3;
@@ -268,7 +267,7 @@ export default function App() {
 
           if (novaFase === 5) {
              await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
-             await finalizarJogo(); // Finaliza direto se for o River
+             await finalizarJogo();
              return;
           }
 
