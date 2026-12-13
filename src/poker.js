@@ -55,38 +55,47 @@ export function criarBaralho() {
   return baralho.sort(() => Math.random() - 0.5);
 }
 
-export function forcaDaMao(cartas) {
-  const maxRepeticao = Math.max(...Object.values(cartas.reduce((acc, c) => { acc[c.valor] = (acc[c.valor] || 0) + 1; return acc; }, {})));
-  if (maxRepeticao === 4) return 8; if (maxRepeticao === 3) return 5; if (maxRepeticao === 2) return 3;
-  if (Math.max(...cartas.map(c => valoresOrdem[c.valor])) >= 10) return 2;
-  return 1;
-}
-
-function obterValoresOrdenados(cartas) {
-  const contagem = {};
-  cartas.forEach(c => contagem[valoresOrdem[c.valor]] = (contagem[valoresOrdem[c.valor]] || 0) + 1);
-  return Object.keys(contagem).map(Number).sort((a, b) => { if (contagem[b] !== contagem[a]) return contagem[b] - contagem[a]; return b - a; });
-}
-
+// --- FUNÇÃO CORRIGIDA DE AVALIAÇÃO DE MÃO ---
 export function avaliarMao(cartas) {
+  // Ordena os valores das cartas em ordem decrescente
   const valores = cartas.map(c => valoresOrdem[c.valor]).sort((a, b) => b - a);
+  
+  // Conta quantas vezes cada valor aparece (ex: {14: 2, 10: 1, 8: 1, 5: 1, 2: 1})
   const contagem = {};
   valores.forEach(v => contagem[v] = (contagem[v] || 0) + 1);
+  
+  // Verifica Flush (todas as cartas do mesmo naipe)
   const isFlush = cartas.every(c => c.naipe === cartas[0].naipe);
+  
+  // Verifica Sequência (Straight)
   const valoresUnicos = [...new Set(valores)];
   let isStraight = false;
+  let sequenciaAlta = 0;
   if (valoresUnicos.length >= 5) {
-    for (let i = 0; i <= valoresUnicos.length - 5; i++) { if (valoresUnicos[i] - valoresUnicos[i + 4] === 4) { isStraight = true; break; } }
-    if (!isStraight && valoresUnicos.includes(14) && valoresUnicos.includes(2) && valoresUnicos.includes(3) && valoresUnicos.includes(4) && valoresUnicos.includes(5)) isStraight = true;
+    for (let i = 0; i <= valoresUnicos.length - 5; i++) {
+      if (valoresUnicos[i] - valoresUnicos[i + 4] === 4) {
+        isStraight = true;
+        sequenciaAlta = valoresUnicos[i];
+        break;
+      }
+    }
+    // Caso especial: A-2-3-4-5 (sequência baixa)
+    if (!isStraight && valoresUnicos.includes(14) && valoresUnicos.includes(2) && valoresUnicos.includes(3) && valoresUnicos.includes(4) && valoresUnicos.includes(5)) {
+      isStraight = true;
+      sequenciaAlta = 5;
+    }
   }
+
   const qtdMax = Math.max(...Object.values(contagem));
-  if (isFlush && isStraight) return { forca: 8, nome: "Straight Flush", desempate: obterValoresOrdenados(cartas) };
-  if (qtdMax === 4) return { forca: 7, nome: "Quadra", desempate: obterValoresOrdenados(cartas) };
-  if (qtdMax === 3 && Object.values(contagem).includes(2)) return { forca: 6, nome: "Full House", desempate: obterValoresOrdenados(cartas) };
-  if (isFlush) return { forca: 5, nome: "Flush", desempate: obterValoresOrdenados(cartas) };
-  if (isStraight) return { forca: 4, nome: "Sequência", desempate: obterValoresOrdenados(cartas) };
-  if (qtdMax === 3) return { forca: 3, nome: "Trinca", desempate: obterValoresOrdenados(cartas) };
-  if (Object.values(contagem).filter(c => c === 2).length === 2) return { forca: 2, nome: "Dois Pares", desempate: obterValoresOrdenados(cartas) };
-  if (qtdMax === 2) return { forca: 1, nome: "Par", desempate: obterValoresOrdenados(cartas) };
-  return { forca: 0, nome: "Carta Alta", desempate: obterValoresOrdenados(cartas) };
+
+  // Retorna a força da mão (do maior para o menor)
+  if (isFlush && isStraight) return { forca: 8, nome: "Straight Flush" };
+  if (qtdMax === 4) return { forca: 7, nome: "Quadra" };
+  if (qtdMax === 3 && Object.values(contagem).includes(2)) return { forca: 6, nome: "Full House" };
+  if (isFlush) return { forca: 5, nome: "Flush" };
+  if (isStraight) return { forca: 4, nome: "Sequência" };
+  if (qtdMax === 3) return { forca: 3, nome: "Trinca" };
+  if (Object.values(contagem).filter(c => c === 2).length === 2) return { forca: 2, nome: "Dois Pares" };
+  if (qtdMax === 2) return { forca: 1, nome: "Par" };
+  return { forca: 0, nome: "Carta Alta", desempate: valores };
 }
