@@ -33,14 +33,12 @@ export default function App() {
     return () => { authListener.subscription.unsubscribe(); };
   }, []);
 
-  // --- SISTEMA DE CACHE DA MESA (10 MINUTOS) ---
   useEffect(() => {
     if (tela === "lobby" && jogadorId) {
       const sessaoSalva = localStorage.getItem("poker_sessao");
       if (sessaoSalva) {
         const { mesaId, assento, expiraEm } = JSON.parse(sessaoSalva);
         if (Date.now() < expiraEm) {
-          // Se a sessão ainda é válida, tenta voltar pra mesa
           supabase.from('mesas').select('*').eq('id', mesaId).single().then(({ data: m }) => {
             if (m && m.status !== 'finalizada') {
               setSala({ id: mesaId, codigo: m.codigo });
@@ -64,9 +62,7 @@ export default function App() {
         const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
         const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 0 }]).select().single();
         if (novo) setJogadorId(novo.id);
-      } else { 
-        setJogadorId(data.id); 
-      }
+      } else { setJogadorId(data.id); }
       setTela("lobby");
     } catch (e) { setTela("lobby"); }
   }
@@ -88,7 +84,6 @@ export default function App() {
     setUsuario(null); setJogadorId(null); setTela("auth"); setSala(null);
   }
 
-  // --- JOGAR POKER WEB ---
   async function jogarPokerWeb() {
     try {
       const { data: mesas } = await supabase.from('mesas').select('*').eq('status', 'aguardando').order('criada_em', { ascending: true });
@@ -117,7 +112,6 @@ export default function App() {
       setSala({ id: mesaEscolhida.id, codigo: mesaEscolhida.codigo });
       setMeuAssento(assento);
       
-      // Salva a sessão por 10 minutos
       localStorage.setItem("poker_sessao", JSON.stringify({ 
         mesaId: mesaEscolhida.id, 
         assento: assento, 
@@ -192,6 +186,39 @@ export default function App() {
     await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
+  // --- LÓGICA DO BOT (MASTER) ---
+  useEffect(() => {
+    if (!sala || !mesa || mesa.status !== 'jogando') return;
+    if (mesa.turno_assento === 1) { // Assento 1 é o Master (Bot)
+      setTimeout(async () => {
+        const botInfo = jogadores.find(j => j.assento === 1);
+        if (!botInfo) return;
+        
+        // Lógica simples do bot: paga se tiver saldo, senão fold
+        let custo = mesa.aposta_atual - (botInfo.aposta_rodada || 0);
+        if (botInfo.saldo >= custo) {
+          await supabase.from('jogadores_mesa').update({ saldo: botInfo.saldo - custo, aposta_rodada: mesa.aposta_atual }).eq('id', botInfo.id);
+          
+          let prox = mesa.turno_assento + 1;
+          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
+          
+          let novaFase = mesa.cartas_mesa;
+          if (mesa.cartas_mesa === 0) novaFase = 3;
+          else if (mesa.cartas_mesa === 3) novaFase = 4;
+          else if (mesa.cartas_mesa === 4) novaFase = 5;
+
+          await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
+          somFicha();
+        } else {
+          await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
+          let prox = mesa.turno_assento + 1;
+          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
+          await supabase.from('mesas').update({ turno_assento: prox }).eq('id', sala.id);
+        }
+      }, 1500);
+    }
+  }, [mesa?.turno_assento, sala]);
+
   if (tela === "loading") return <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>Carregando...</div>;
 
   if (tela === "auth" || !usuario) return (
@@ -221,7 +248,10 @@ export default function App() {
 
   const minhaInfo = jogadores.find(j => j.assento === meuAssento);
   const minhaVez = mesa?.turno_assento === meuAssento;
-  const oponentes = jogadores.filter(j => j.assento !== meuAssento);
+  
+  // Filtra oponentes (excluindo o Master que fica no topo)
+  const oponentes = jogadores.filter(j => j.assento !== meuAssento && j.assento !== 1);
+  const master = jogadores.find(j => j.assento === 1);
 
   return (
     <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "8px", fontFamily: "sans-serif" }}>
@@ -234,23 +264,40 @@ export default function App() {
         
         <div style={{ fontSize: "14px", fontWeight: "bold", color: "#fcd34d" }}>Pote: ${mesa?.pote}</div>
 
-        <div style={{ position: "relative", width: "100%", height: "250px", display: "flex", justifyContent: "center", alignItems: "center" }}>
+        {/* ÁREA DA MESA */}
+        <div style={{ position: "relative", width: "100%", height: "300px", display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center" }}>
           
-          <div style={{ display: "flex", gap: "4px", background: "rgba(0,0,0,0.2)", padding: "10px", borderRadius: "12px" }}>
+          {/* MASTER NO TOPO */}
+          {master && (
+            <div style={{ position: "absolute", top: "0px", display: "flex", flexDirection: "column", alignItems: "center", gap: "2px" }}>
+              <div style={{ fontSize: "10px", opacity: 0.8 }}>👤 {master.nome}</div>
+              <div style={{ display: "flex", gap: "2px" }}>
+                {master.mao?.map((c, i) => <Carta key={i} valor={c.valor} naipe={c.naipe} cor={c.cor} pequena virada={mesa?.cartas_mesa === 5} />)}
+              </div>
+            </div>
+          )}
+
+          {/* OPONENTES NAS LATERAIS */}
+          {oponentes.map((op, index) => {
+            const isLeft = index === 0; // O primeiro oponente vai pra esquerda, o segundo pra direita
+            return (
+              <div key={op.id} style={{ position: "absolute", top: "50%", transform: "translateY(-50%)", left: isLeft ? "0px" : "auto", right: isLeft ? "auto" : "0px", display: "flex", flexDirection: "column", alignItems: "center", gap: "2px" }}>
+                <div style={{ fontSize: "10px", opacity: 0.8 }}>👤 {op.nome}</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                  {op.mao?.map((c, i) => <Carta key={i} valor={c.valor} naipe={c.naipe} cor={c.cor} pequena virada={mesa?.cartas_mesa === 5} />)}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* CARTAS DA MESA NO CENTRO */}
+          <div style={{ display: "flex", gap: "4px", background: "rgba(0,0,0,0.2)", padding: "10px", borderRadius: "12px", zIndex: 10 }}>
             {mesa?.baralho?.map((c, i) => { if (i >= mesa.cartas_mesa) return null; return <Carta key={i} valor={c.valor} naipe={c.naipe} cor={c.cor} pequena virada={true} />; })}
             {mesa?.cartas_mesa === 0 && <span style={{ fontSize: "10px", opacity: 0.5 }}>Aguardando...</span>}
           </div>
-
-          {oponentes.map((op) => (
-            <div key={op.id} style={{ position: "absolute", top: "20px", left: op.assento % 2 === 0 ? "10px" : "auto", right: op.assento % 2 === 0 ? "auto" : "10px", display: "flex", flexDirection: "column", alignItems: "center", gap: "2px" }}>
-              <div style={{ fontSize: "10px", opacity: 0.8 }}>👤 {op.nome}</div>
-              <div style={{ display: "flex", gap: "2px" }}>
-                {op.mao?.map((c, i) => <Carta key={i} valor={c.valor} naipe={c.naipe} cor={c.cor} pequena virada={mesa?.cartas_mesa === 5} />)}
-              </div>
-            </div>
-          ))}
         </div>
 
+        {/* MINHAS CARTAS */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
           <div style={{ display: "flex", gap: "4px" }}>
             {minhaInfo?.mao?.map((c, i) => <Carta key={i} valor={c.valor} naipe={c.naipe} cor={c.cor} virada={true} />)}
@@ -258,11 +305,12 @@ export default function App() {
           <div style={{ fontSize: "11px", opacity: 0.7 }}>👤 Você ({minhaInfo?.nome})</div>
         </div>
 
+        {/* BOTOES DE AÇÃO */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", width: "100%", marginTop: "auto" }}>
           {mesa?.status === 'aguardando' ? (
              <div style={{ textAlign: "center" }}>
                <p style={{ fontSize: "12px", color: "#fcd34d" }}>Aguardando jogadores...</p>
-               {meuAssento === 1 && <button onClick={iniciarRodada} style={{ padding: "10px 20px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", marginTop: "10px" }}>Iniciar Rodada</button>}
+               <button onClick={iniciarRodada} style={{ padding: "10px 20px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", marginTop: "10px" }}>Iniciar Rodada</button>
              </div>
           ) : (
              <div style={{ textAlign: "center" }}>
