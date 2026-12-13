@@ -16,7 +16,7 @@ export default function App() {
   const [tela, setTela] = useState("loading");
   const [sala, setSala] = useState(null);
   
-  // Estado do Jogo Solo (Agora com saldo da nuvem)
+  // Jogo Solo
   const [soloMaoJogador, setSoloMaoJogador] = useState([]);
   const [soloMaoBot, setSoloMaoBot] = useState([]);
   const [soloMesa, setSoloMesa] = useState([]);
@@ -24,7 +24,9 @@ export default function App() {
   const [soloPote, setSoloPote] = useState(0);
   const [soloMsg, setSoloMsg] = useState("");
   const [soloFim, setSoloFim] = useState(false);
-  const [saldo, setSaldo] = useState(0); // Saldo real vindo do banco
+  
+  // Saldo e Bônus
+  const [saldo, setSaldo] = useState(0);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -37,12 +39,7 @@ export default function App() {
       else { setUsuario(null); setTela("auth"); setSala(null); }
     });
 
-    const intervalo = setInterval(async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) await supabase.auth.refreshSession();
-    }, 5 * 60 * 1000);
-
-    return () => { authListener.subscription.unsubscribe(); clearInterval(intervalo); };
+    return () => { authListener.subscription.unsubscribe(); };
   }, []);
 
   async function buscarJogador(authUser) {
@@ -50,6 +47,7 @@ export default function App() {
       let { data, error } = await supabase.from('jogadores').select('id, saldo').eq('auth_id', authUser.id).single();
       if (error && error.code !== 'PGRST116') throw error;
       if (!data) {
+        // BÔNUS DE BOAS-VINDAS: Cria o jogador com 100 fichas
         const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
         const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 100 }]).select().single();
         if (novo) { setJogadorId(novo.id); setSaldo(novo.saldo); }
@@ -86,9 +84,8 @@ export default function App() {
 
   // --- MODO SOLO ---
   function jogarPokerWeb() {
-    if (saldo < 30) {
-       return alert("Você não tem saldo suficiente para pagar os blinds ($30). Seu saldo acabou!");
-    }
+    if (saldo < 30) return; // Trava de segurança dupla
+
     atualizarSaldoBanco(saldo - 30); // Cobra os blinds
 
     const baralho = criarBaralho();
@@ -187,9 +184,14 @@ export default function App() {
         </button>
 
         {saldo < 30 && (
-          <p style={{ fontSize: "12px", color: "#ef4444", textAlign: "center" }}>
-            Você não tem saldo para jogar. (Mínimo: $30)
-          </p>
+          <div style={{ background: "#7f1d1d", padding: "10px", borderRadius: "8px", width: "100%", textAlign: "center" }}>
+            <p style={{ fontSize: "12px", color: "#fca5a5", margin: 0 }}>
+              Você não tem saldo suficiente para jogar. (Mínimo: $30)
+            </p>
+            <p style={{ fontSize: "11px", color: "#fecaca", marginTop: "4px" }}>
+              Seu bônus de boas-vindas acabou.
+            </p>
+          </div>
         )}
       </div>
       <button onClick={deslogar} style={{ marginTop: "20px", background: "none", border: "none", color: "#ef4444", textDecoration: "underline" }}>Sair da conta</button>
@@ -232,7 +234,7 @@ export default function App() {
           
           {soloFim ? (
              <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
-                <button onClick={jogarPokerWeb} style={{ padding: "12px 20px", borderRadius: "20px", background: saldo >= 30 ? "#10b981" : "#4b5563", color: "#fff", border: "none", fontWeight: "bold" }}>Nova Mão</button>
+                <button onClick={jogarPokerWeb} disabled={saldo < 30} style={{ padding: "12px 20px", borderRadius: "20px", background: saldo >= 30 ? "#10b981" : "#4b5563", color: saldo >= 30 ? "#fff" : "#9ca3af", border: "none", fontWeight: "bold" }}>Nova Mão</button>
                 <button onClick={() => { setSala(null); setTela("lobby"); }} style={{ padding: "12px 20px", borderRadius: "20px", background: "#ef4444", color: "#fff", border: "none", fontWeight: "bold" }}>Sair</button>
              </div>
           ) : (
