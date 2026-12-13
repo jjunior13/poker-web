@@ -4,9 +4,12 @@ import Logo from "./Logo";
 import Carta from "./Carta";
 import { criarBaralho, avaliarMao, somCarta, somFicha, somVitoria } from "./poker";
 
+const LINK_NEXT = "https://next.me/pagar/JF76dQj33g4lY41IzUHN";
+
 export default function App() {
   const [usuario, setUsuario] = useState(null);
   const [jogadorId, setJogadorId] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [telaLogin, setTelaLogin] = useState("login");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
@@ -15,19 +18,20 @@ export default function App() {
   
   const [tela, setTela] = useState("loading");
   const [sala, setSala] = useState(null);
-  
+  const [saldo, setSaldo] = useState(0);
+
   // Jogo Solo
   const [soloMaoJogador, setSoloMaoJogador] = useState([]);
   const [soloMaoBot, setSoloMaoBot] = useState([]);
   const [soloMesa, setSoloMesa] = useState([]);
   const [soloFase, setSoloFase] = useState(0);
   const [soloPote, setSoloPote] = useState(0);
-  const [soloAposta, setSoloAposta] = useState(0); // Controla a aposta atual
+  const [soloAposta, setSoloAposta] = useState(0);
   const [soloMsg, setSoloMsg] = useState("");
   const [soloFim, setSoloFim] = useState(false);
-  
-  // Saldo
-  const [saldo, setSaldo] = useState(0);
+
+  // Depósitos
+  const [depositosPendentes, setDepositosPendentes] = useState([]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -45,26 +49,33 @@ export default function App() {
 
   async function buscarJogador(authUser) {
     try {
-      let { data, error } = await supabase.from('jogadores').select('id, saldo').eq('auth_id', authUser.id).single();
+      let { data, error } = await supabase.from('jogadores').select('id, saldo, is_admin').eq('auth_id', authUser.id).single();
       if (error && error.code !== 'PGRST116') throw error;
+      
       if (!data) {
         const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
-        const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 300 }]).select().single();
+        const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 0 }]).select().single();
         if (novo) { setJogadorId(novo.id); setSaldo(novo.saldo); }
       } else { 
         setJogadorId(data.id); 
         setSaldo(data.saldo);
+        setIsAdmin(data.is_admin || false);
       }
       setTela("lobby");
     } catch (e) { setTela("lobby"); }
   }
 
-  async function atualizarSaldoBanco(novoSaldo) {
-    if (jogadorId) {
-       setSaldo(novoSaldo);
-       await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
-    }
-  }
+  // Escuta novos depósitos se for admin
+  useEffect(() => {
+    if (!isAdmin || tela !== "admin") return;
+    const buscarDepositos = async () => {
+      const { data } = await supabase.from('depositos').select('*, jogadores(nome)').eq('status', 'pendente');
+      if (data) setDepositosPendentes(data);
+    };
+    buscarDepositos();
+    const sub = supabase.channel('depositos').on('postgres_changes', { event: '*', schema: 'public', table: 'depositos' }, () => buscarDepositos()).subscribe();
+    return () => { supabase.removeChannel(sub); };
+  }, [isAdmin, tela]);
 
   async function logar(e) {
     e.preventDefault(); setMsgAuth("");
@@ -82,20 +93,52 @@ export default function App() {
     setUsuario(null); setJogadorId(null); setTela("auth"); setSala(null);
   }
 
-  // --- MODO SOLO ---
+  async function atualizarSaldoBanco(novoSaldo) {
+    if (jogadorId) {
+       setSaldo(novoSaldo);
+       await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
+    }
+  }
+
+  // --- SISTEMA DE DEPÓSITO ---
+  async function declararDeposito(valor) {
+    if (valor < 20) return alert("O depósito mínimo é de R$ 20,00.");
+    
+    // Cria o depósito como pendente
+    const { data, error } = await supabase.from('depositos').insert([{ 
+      jogador_id: jogadorId, valor: valor, status: 'pendente' 
+    }]).select().single();
+
+    if (error) return alert("Erro ao registrar depósito.");
+
+    // Abre o link do Next em nova aba
+    window.open(LINK_NEXT, "_blank");
+    alert(`Depósito de R$ ${valor.toFixed(2)} registrado! Pague no link que abriu e aguarde a aprovação do administrador.`);
+    setTela("lobby");
+  }
+
+  // --- APROVAR DEPÓSITO (ADMIN) ---
+  async function aprovarDeposito(dep) {
+    // 1. Atualiza o status do depósito
+    await supabase.from('depositos').update({ status: 'aprovado' }).eq('id', dep.id);
+    
+    // 2. Pega o saldo atual do jogador e soma
+    const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', dep.jogador_id).single();
+    if (jog) {
+      await supabase.from('jogadores').update({ saldo: jog.saldo + dep.valor }).eq('id', dep.jogador_id);
+    }
+    alert("Depósito aprovado e saldo creditado!");
+  }
+
+  // --- JOGO ---
   function jogarPokerWeb() {
-    if (saldo < 30) return alert("Você precisa de pelo menos $30 para jogar.");
-
-    atualizarSaldoBanco(saldo - 30); // Paga os blinds
-
+    if (saldo < 30) return alert("Saldo insuficiente para jogar (Mínimo $30).");
+    atualizarSaldoBanco(saldo - 30);
     const baralho = criarBaralho();
     setSoloMaoJogador([baralho[0], baralho[1]]);
     setSoloMaoBot([baralho[2], baralho[3]]);
     setSoloMesa([baralho[4], baralho[5], baralho[6], baralho[7], baralho[8]]);
-    setSoloFase(0);
-    setSoloPote(30);
-    setSoloAposta(20); // Big Blind inicial
-    setSoloFim(false);
+    setSoloFase(0); setSoloPote(30); setSoloAposta(20); setSoloFim(false);
     setSoloMsg("Blinds pagos. Sua vez!");
     setSala({ id: "local", codigo: "MODO SOLO", isBot: true });
     setTela("mesa");
@@ -105,56 +148,32 @@ export default function App() {
   function acaoBot(tipo) {
     somFicha();
     if (tipo === "fold") { setSoloMsg("Você desistiu."); setSoloFim(true); return; }
-    
     let novaFase = soloFase === 0 ? 3 : (soloFase === 3 ? 4 : (soloFase === 4 ? 5 : 5));
-    let novoPote = soloPote;
-    let custoAcao = 0;
-
-    // Lógica de custo das ações
-    if (tipo === "pagar") {
-      custoAcao = soloAposta; // Paga o que deve
-      novoPote += custoAcao;
-      setSoloAposta(0);
-    } else if (tipo === "raise") {
-      custoAcao = soloAposta + 50; // Paga o que deve + 50 de raise
-      novoPote += custoAcao;
-      setSoloAposta(50);
-    } else if (tipo === "moeda10") {
-      custoAcao = soloAposta + 10; // Paga o que deve + 10
-      novoPote += custoAcao;
-      setSoloAposta(10);
-    }
-
-    if (saldo < custoAcao) return alert("Saldo insuficiente para essa ação!");
-
+    let novoPote = soloPote; let custoAcao = 0;
+    if (tipo === "pagar") { custoAcao = soloAposta; novoPote += custoAcao; setSoloAposta(0); }
+    else if (tipo === "raise") { custoAcao = soloAposta + 50; novoPote += custoAcao; setSoloAposta(50); }
+    else if (tipo === "moeda10") { custoAcao = soloAposta + 10; novoPote += custoAcao; setSoloAposta(10); }
+    if (saldo < custoAcao) return alert("Saldo insuficiente.");
     atualizarSaldoBanco(saldo - custoAcao);
-    setSoloFase(novaFase);
-    setSoloPote(novoPote);
-    
+    setSoloFase(novaFase); setSoloPote(novoPote);
     if (novaFase === 5) {
        somCarta();
        const resJ = avaliarMao([...soloMaoJogador, ...soloMesa]);
        const resO = avaliarMao([...soloMaoBot, ...soloMesa]);
-       let ganhou = false;
-       if (resJ.forca > resO.forca) ganhou = true;
-       else if (resO.forca > resJ.forca) ganhou = false;
-       else {
+       let ganhou = resJ.forca > resO.forca;
+       if (resJ.forca === resO.forca) {
          for (let i = 0; i < Math.max(resJ.desempate.length, resO.desempate.length); i++) {
            if ((resJ.desempate[i] || 0) > (resO.desempate[i] || 0)) { ganhou = true; break; }
            if ((resO.desempate[i] || 0) > (resJ.desempate[i] || 0)) { ganhou = false; break; }
          }
        }
-       if (ganhou) { 
-         setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`); 
-         atualizarSaldoBanco(saldo + novoPote); 
-         somVitoria(); 
-       } else {
-         setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
-       }
+       if (ganhou) { setSoloMsg(`🏆 Você ganhou com ${resJ.nome}!`); atualizarSaldoBanco(saldo + novoPote); somVitoria(); }
+       else setSoloMsg(`❌ Bot ganhou com ${resO.nome}.`);
        setSoloFim(true);
-    } else { setSoloMsg("Sua vez novamente..."); }
+    } else setSoloMsg("Sua vez novamente...");
   }
 
+  // --- TELAS ---
   if (tela === "loading") return <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>Carregando...</div>;
 
   if (tela === "auth" || !usuario) return (
@@ -171,41 +190,69 @@ export default function App() {
     </div>
   );
 
+  if (tela === "admin") {
+    return (
+      <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", padding: "16px", fontFamily: "sans-serif" }}>
+        <h2 style={{ textAlign: "center", color: "#10b981" }}>Painel Admin</h2>
+        <button onClick={() => setTela("lobby")} style={{ marginBottom: "20px", padding: "10px", background: "#3b82f6", color: "#fff", border: "none", borderRadius: "8px" }}>Voltar ao Lobby</button>
+        <h3>Depósitos Pendentes:</h3>
+        {depositosPendentes.length === 0 && <p>Nenhum depósito pendente.</p>}
+        {depositosPendentes.map(dep => (
+          <div key={dep.id} style={{ background: "#1f2937", padding: "12px", borderRadius: "8px", marginBottom: "10px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <p style={{ margin: 0 }}>Jogador: {dep.jogadores?.nome || dep.jogador_id}</p>
+              <p style={{ margin: 0, color: "#10b981" }}>R$ {dep.valor.toFixed(2)}</p>
+            </div>
+            <button onClick={() => aprovarDeposito(dep)} style={{ padding: "8px 16px", background: "#10b981", color: "#fff", border: "none", borderRadius: "6px", fontWeight: "bold" }}>Aprovar</button>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   if (tela === "lobby") return (
     <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px", fontFamily: "sans-serif" }}>
       <Logo size={80} />
       <p style={{ margin: "16px 0", fontSize: "14px", opacity: 0.8 }}>Olá, {usuario.user_metadata?.nome || usuario.email}</p>
       
       <div style={{ background: "#1f2937", padding: "20px", borderRadius: "12px", width: "100%", maxWidth: "320px", display: "flex", flexDirection: "column", gap: "12px", alignItems: "center" }}>
+        <div style={{ fontSize: "20px", fontWeight: "bold", color: "#10b981" }}>🪙 Saldo: ${saldo.toFixed(2)}</div>
         
-        <div style={{ fontSize: "20px", fontWeight: "bold", color: "#10b981", marginBottom: "8px" }}>
-          🪙 Saldo: ${saldo}
-        </div>
-
-        <button 
-          onClick={jogarPokerWeb} 
-          disabled={saldo < 30}
-          style={{ 
-            width: "100%", padding: "16px", borderRadius: "8px", border: "none", 
-            background: saldo >= 30 ? "linear-gradient(135deg, #10b981, #047857)" : "#4b5563", 
-            color: saldo >= 30 ? "#fff" : "#9ca3af", 
-            fontWeight: "bold", fontSize: "18px", cursor: saldo >= 30 ? "pointer" : "not-allowed" 
-          }}
-        >
+        <button onClick={jogarPokerWeb} disabled={saldo < 30} style={{ width: "100%", padding: "16px", borderRadius: "8px", border: "none", background: saldo >= 30 ? "linear-gradient(135deg, #10b981, #047857)" : "#4b5563", color: saldo >= 30 ? "#fff" : "#9ca3af", fontWeight: "bold", fontSize: "18px" }}>
           🃏 Jogar contra o Poker Web
         </button>
 
-        {saldo < 30 && (
-          <div style={{ background: "#7f1d1d", padding: "10px", borderRadius: "8px", width: "100%", textAlign: "center" }}>
-            <p style={{ fontSize: "12px", color: "#fca5a5", margin: 0 }}>
-              Você não tem saldo suficiente (Mínimo: $30)
-            </p>
-          </div>
+        <button onClick={() => setTela("deposito")} style={{ width: "100%", padding: "12px", borderRadius: "8px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>
+          💰 Depositar para Jogar
+        </button>
+
+        {isAdmin && (
+          <button onClick={() => setTela("admin")} style={{ width: "100%", padding: "12px", borderRadius: "8px", border: "1px solid #eab308", background: "transparent", color: "#eab308", fontWeight: "bold" }}>
+            ⚙️ Painel Admin
+          </button>
         )}
       </div>
       <button onClick={deslogar} style={{ marginTop: "20px", background: "none", border: "none", color: "#ef4444", textDecoration: "underline" }}>Sair da conta</button>
     </div>
   );
+
+  if (tela === "deposito") {
+    return (
+      <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px", fontFamily: "sans-serif" }}>
+        <h2 style={{ color: "#10b981", marginBottom: "16px" }}>Depósito</h2>
+        <p style={{ fontSize: "14px", textAlign: "center", marginBottom: "20px", maxWidth: "300px" }}>
+          Escolha o valor do depósito. Mínimo de R$ 20,00. Você será redirecionado para o pagamento.
+        </p>
+        
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px", width: "100%", maxWidth: "300px" }}>
+          <button onClick={() => declararDeposito(20)} style={{ padding: "12px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Depositar R$ 20,00</button>
+          <button onClick={() => declararDeposito(50)} style={{ padding: "12px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Depositar R$ 50,00</button>
+          <button onClick={() => declararDeposito(100)} style={{ padding: "12px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Depositar R$ 100,00</button>
+          <button onClick={() => setTela("lobby")} style={{ marginTop: "10px", padding: "10px", background: "transparent", border: "1px solid #ef4444", color: "#ef4444", borderRadius: "8px" }}>Voltar</button>
+        </div>
+      </div>
+    );
+  }
 
   // TELA MODO SOLO (BOT)
   return (
@@ -213,7 +260,7 @@ export default function App() {
       <div style={{ width: "100%", maxWidth: "380px", background: "#14532d", border: "6px solid #78350f", borderRadius: "40px", padding: "12px", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", minHeight: "500px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "0 10px" }}>
           <div style={{ fontSize: "12px", fontWeight: "bold", color: "#fcd34d" }}>MODO SOLO</div>
-          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#10b981" }}>Saldo: ${saldo}</div>
+          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#10b981" }}>Saldo: ${saldo.toFixed(2)}</div>
         </div>
         <div style={{ fontSize: "16px", fontWeight: "bold", color: "#fcd34d", marginBottom: "10px" }}>Pote: ${soloPote}</div>
 
