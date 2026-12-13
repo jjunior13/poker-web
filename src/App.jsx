@@ -208,23 +208,24 @@ export default function App() {
 
     await supabase.from('jogadores_mesa').update({ saldo: minhaInfo.saldo - custo, aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
     
+    // Passa para o assento do Bot (1) para ele agir
     let prox = 1;
     
+    // LÓGICA CORRETA DE AVANÇO DE FASES
     let novaFase = mesa.cartas_mesa;
-    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3;
-    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4;
-    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 5;
+    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 0; // Pré-Flop -> Flop é controlado pelo Bot
+    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 3;
+    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 4;
 
-    if (novaFase === 5) {
-      await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
-      await finalizarJogo();
+    if (mesa.cartas_mesa === 4 && tipo === "pagar") {
+      await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 4 }).eq('id', sala.id);
       return;
     }
 
     await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
-  // --- LÓGICA DO BOT (MASTER) ---
+  // --- LÓGICA DO BOT (MASTER) INTELIGENTE ---
   useEffect(() => {
     if (!sala || !mesa || mesa.status !== 'jogando') return;
     if (mesa.turno_assento === 1) {
@@ -261,7 +262,7 @@ export default function App() {
           let prox = 2;
           
           let novaFase = mesa.cartas_mesa;
-          if (mesa.cartas_mesa === 0) novaFase = 3;
+          if (mesa.cartas_mesa === 0) novaFase = 3; // Revela o Flop após o Bot pagar
           else if (mesa.cartas_mesa === 3) novaFase = 4;
           else if (mesa.cartas_mesa === 4) novaFase = 5;
 
@@ -277,7 +278,7 @@ export default function App() {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           await supabase.from('mesas').update({ turno_assento: 2 }).eq('id', sala.id);
         }
-      }, 800); 
+      }, 2000); // 2 segundos de delay para o Bot "pensar"
     }
   }, [mesa?.turno_assento, sala, mesa?.cartas_mesa]);
 
