@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Logo from "./Logo";
 import Carta from "./Carta";
-import { criarBaralho, avaliarMao, somCarta, somFicha, somVitoria } from "./poker";
+import { criarBaralho, avaliarMao, forcaDaMao, somCarta, somFicha, somVitoria } from "./poker";
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -146,7 +146,6 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
-  // --- INICIA A RODADA (DISTRIBUI 2 CARTAS, MESA VAZIA) ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
@@ -157,7 +156,6 @@ export default function App() {
     });
     await Promise.all(updates);
     
-    // A mesa começa sem cartas comunitárias (cartas_mesa = 0) e o pote vai para 5
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: baralho.slice(idx, idx+5), cartas_mesa: 0, pote: 5, aposta_atual: 5, turno_assento: 2 
     }).eq('id', sala.id);
@@ -188,7 +186,6 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // CORREÇÃO MATEMÁTICA: Soma o pote ao saldo do jogador
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
     } else {
@@ -214,11 +211,10 @@ export default function App() {
     let prox = mesa.turno_assento + 1;
     if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 1;
     
-    // LÓGICA CORRETA DE AVANÇO DE FASES
     let novaFase = mesa.cartas_mesa;
-    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3; // Flop
-    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4; // Turn
-    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 5; // River
+    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3;
+    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4;
+    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 5;
 
     if (novaFase === 5) {
       await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
@@ -229,7 +225,7 @@ export default function App() {
     await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
-  // --- LÓGICA DO BOT (MASTER) ---
+  // --- LÓGICA DO BOT (MASTER) INTELIGENTE ---
   useEffect(() => {
     if (!sala || !mesa || mesa.status !== 'jogando') return;
     if (mesa.turno_assento === 1) {
@@ -237,9 +233,46 @@ export default function App() {
         const botInfo = jogadores.find(j => j.assento === 1);
         if (!botInfo) return;
         
+        // Avalia a força da mão do bot (0 a 8)
+        const forca = forcaDaMao([...botInfo.mao, ...mesa.baralho.slice(0, mesa.cartas_mesa)]);
+        
+        let tipoAcao = "pagar";
+        let valorAposta = 0;
         let custo = mesa.aposta_atual - (botInfo.aposta_rodada || 0);
+
+        // Estratégia do Bot:
+        // Se a mão for forte (Trinca ou melhor), ele aumenta a aposta (Raise)
+        if (forca >= 3) {
+          tipoAcao = "raise";
+          valorAposta = mesa.aposta_atual + 20; // Raise de 20
+        } 
+        // Se a mão for média (Par), ele paga para ver as próximas cartas
+        else if (forca === 2) {
+          tipoAcao = "pagar";
+        }
+        // Se a mão for fraca, ele pode Blefar (10% de chance) ou Desistir
+        else {
+          if (Math.random() < 0.10 && mesa.aposta_atual < 20) {
+             tipoAcao = "raise"; // Blefe!
+             valorAposta = mesa.aposta_atual + 10;
+          } else if (mesa.aposta_atual > 20) {
+             tipoAcao = "fold"; // Desiste se a aposta estiver alta
+          } else {
+             tipoAcao = "pagar"; // Paga se a aposta for baixa
+          }
+        }
+
+        if (tipoAcao === "fold") {
+          await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
+          let prox = mesa.turno_assento + 1;
+          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
+          await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
+          somVitoria();
+          return;
+        }
+
         if (botInfo.saldo >= custo) {
-          await supabase.from('jogadores_mesa').update({ saldo: botInfo.saldo - custo, aposta_rodada: mesa.aposta_atual }).eq('id', botInfo.id);
+          await supabase.from('jogadores_mesa').update({ saldo: botInfo.saldo - custo, aposta_rodada: tipoAcao === "pagar" ? mesa.aposta_atual : valorAposta }).eq('id', botInfo.id);
           
           let prox = mesa.turno_assento + 1;
           if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
@@ -255,16 +288,15 @@ export default function App() {
              return;
           }
 
-          await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
+          await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipoAcao === "pagar" ? 0 : valorAposta, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
           somFicha();
         } else {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           let prox = mesa.turno_assento + 1;
           if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
-          await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
-          somVitoria();
+          await supabase.from('mesas').update({ turno_assento: prox }).eq('id', sala.id);
         }
-      }, 500);
+      }, 800); // 0.8 segundos de "pensamento" para parecer real
     }
   }, [mesa?.turno_assento, sala, mesa?.cartas_mesa]);
 
