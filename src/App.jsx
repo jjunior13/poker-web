@@ -174,17 +174,25 @@ export default function App() {
     const resB = avaliarMao(cartasB);
 
     let mensagemVitoria = "";
-    if (resJ.forca > resB.forca) mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-    else if (resB.forca > resJ.forca) mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
+    let jogadorGanhou = false;
+
+    if (resJ.forca > resB.forca) jogadorGanhou = true;
+    else if (resB.forca > resJ.forca) jogadorGanhou = false;
     else {
-      // Desempate exato usando o array de desempate ordenado
-      let ganhouJ = false;
+      // DESEMPATE EXATO: Compara o array de pontuação (ex: [2, 13, 9, 5] vs [2, 11, 9, 5])
       for (let i = 0; i < Math.min(resJ.desempate.length, resB.desempate.length); i++) {
-        if (resJ.desempate[i] > resB.desempate[i]) { ganhouJ = true; break; }
-        if (resB.desempate[i] > resJ.desempate[i]) { ganhouJ = false; break; }
+        if (resJ.desempate[i] > resB.desempate[i]) { jogadorGanhou = true; break; }
+        if (resB.desempate[i] > resJ.desempate[i]) { jogadorGanhou = false; break; }
       }
-      if (ganhouJ) mensagemVitoria = `🏆 Você ganhou com ${resJ.nome} (Desempate)!`;
-      else mensagemVitoria = `❌ Master ganhou com ${resB.nome} (Desempate).`;
+    }
+
+    if (jogadorGanhou) {
+      mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
+      // Soma o pote ao saldo do jogador no banco de dados do jogo
+      const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
+      if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
+    } else {
+      mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
     }
 
     await supabase.from('mesas').update({ status: 'finalizada', vencedor_msg: mensagemVitoria, turno_assento: 0 }).eq('id', sala.id);
