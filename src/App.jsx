@@ -186,7 +186,6 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // CORREÇÃO MATEMÁTICA: Soma o pote inteiro ao saldo do jogador
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
     } else {
@@ -250,7 +249,6 @@ export default function App() {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           let prox = 2;
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
-          // Credita o pote ao jogador
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
           if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
           somVitoria();
