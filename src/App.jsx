@@ -3,8 +3,9 @@ import { supabase } from "./supabaseClient";
 import Logo from "./Logo";
 import Carta from "./Carta";
 import { criarBaralho, avaliarMao, somCarta, somFicha, somVitoria } from "./poker";
+import { QRCodeSVG } from "qrcode.react";
 
-const LINK_NEXT = "https://next.me/pagar/JF76dQj33g4lY41IzUHN";
+const PIX_COPIA_E_COLA = "00020101021226860014BR.GOV.BCB.PIX2564qrpix.bradesco.com.br/qr/v2/31f98dc7-5bae-4c61-8a7e-109d8ef00a5f5204000053039865802BR5924JOSE FILGUEIRAS CARNEIRO6013IGUABA GRANDE62070503***63042FBF";
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -20,7 +21,17 @@ export default function App() {
   const [sala, setSala] = useState(null);
   const [saldo, setSaldo] = useState(0);
 
-  // Jogo Solo
+  // Depósito
+  const [nomePagador, setNomePagador] = useState("");
+  const [valorDeposito, setValorDeposito] = useState(5);
+  const [qrCodeGerado, setQrCodeGerado] = useState(false);
+
+  // Admin
+  const [abaAdmin, setAbaAdmin] = useState("pendentes");
+  const [depositosPendentes, setDepositosPendentes] = useState([]);
+  const [depositosHistorico, setDepositosHistorico] = useState([]);
+
+  // Jogo
   const [soloMaoJogador, setSoloMaoJogador] = useState([]);
   const [soloMaoBot, setSoloMaoBot] = useState([]);
   const [soloMesa, setSoloMesa] = useState([]);
@@ -29,9 +40,6 @@ export default function App() {
   const [soloAposta, setSoloAposta] = useState(0);
   const [soloMsg, setSoloMsg] = useState("");
   const [soloFim, setSoloFim] = useState(false);
-
-  // Depósitos
-  const [depositosPendentes, setDepositosPendentes] = useState([]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -51,7 +59,6 @@ export default function App() {
     try {
       let { data, error } = await supabase.from('jogadores').select('id, saldo, is_admin').eq('auth_id', authUser.id).single();
       if (error && error.code !== 'PGRST116') throw error;
-      
       if (!data) {
         const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
         const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 0 }]).select().single();
@@ -65,15 +72,18 @@ export default function App() {
     } catch (e) { setTela("lobby"); }
   }
 
-  // Escuta novos depósitos se for admin
+  // Carrega depósitos quando o Admin entra na tela
   useEffect(() => {
     if (!isAdmin || tela !== "admin") return;
-    const buscarDepositos = async () => {
-      const { data } = await supabase.from('depositos').select('*, jogadores(nome)').eq('status', 'pendente');
-      if (data) setDepositosPendentes(data);
+    const buscarDados = async () => {
+      const { data: pendentes } = await supabase.from('depositos').select('*, jogadores(nome)').eq('status', 'pendente').order('criado_em', { ascending: false });
+      if (pendentes) setDepositosPendentes(pendentes);
+      
+      const { data: historico } = await supabase.from('depositos').select('*, jogadores(nome)').eq('status', 'aprovado').order('criado_em', { ascending: false }).limit(20);
+      if (historico) setDepositosHistorico(historico);
     };
-    buscarDepositos();
-    const sub = supabase.channel('depositos').on('postgres_changes', { event: '*', schema: 'public', table: 'depositos' }, () => buscarDepositos()).subscribe();
+    buscarDados();
+    const sub = supabase.channel('depositos').on('postgres_changes', { event: '*', schema: 'public', table: 'depositos' }, () => buscarDados()).subscribe();
     return () => { supabase.removeChannel(sub); };
   }, [isAdmin, tela]);
 
@@ -100,34 +110,30 @@ export default function App() {
     }
   }
 
-  // --- SISTEMA DE DEPÓSITO ---
-  async function declararDeposito(valor) {
-    if (valor < 20) return alert("O depósito mínimo é de R$ 20,00.");
-    
-    // Cria o depósito como pendente
-    const { data, error } = await supabase.from('depositos').insert([{ 
-      jogador_id: jogadorId, valor: valor, status: 'pendente' 
-    }]).select().single();
+  // --- GERAR DEPÓSITO ---
+  async function gerarDeposito() {
+    if (!nomePagador.trim()) return alert("Por favor, preencha seu nome completo.");
+    if (valorDeposito < 1) return alert("O valor mínimo é R$ 1,00.");
+
+    const { error } = await supabase.from('depositos').insert([{ 
+      jogador_id: jogadorId, 
+      nome_pagador: nomePagador, 
+      valor: valorDeposito, 
+      status: 'pendente' 
+    }]);
 
     if (error) return alert("Erro ao registrar depósito.");
-
-    // Abre o link do Next em nova aba
-    window.open(LINK_NEXT, "_blank");
-    alert(`Depósito de R$ ${valor.toFixed(2)} registrado! Pague no link que abriu e aguarde a aprovação do administrador.`);
-    setTela("lobby");
+    setQrCodeGerado(true);
   }
 
   // --- APROVAR DEPÓSITO (ADMIN) ---
   async function aprovarDeposito(dep) {
-    // 1. Atualiza o status do depósito
     await supabase.from('depositos').update({ status: 'aprovado' }).eq('id', dep.id);
-    
-    // 2. Pega o saldo atual do jogador e soma
     const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', dep.jogador_id).single();
     if (jog) {
-      await supabase.from('jogadores').update({ saldo: jog.saldo + dep.valor }).eq('id', dep.jogador_id);
+      await supabase.from('jogadores').update({ saldo: jog.saldo + dep.valor + 100 }).eq('id', dep.jogador_id);
     }
-    alert("Depósito aprovado e saldo creditado!");
+    alert("Depósito aprovado! R$ " + dep.valor.toFixed(2) + " + Bônus de R$ 100,00 creditados.");
   }
 
   // --- JOGO ---
@@ -194,18 +200,46 @@ export default function App() {
     return (
       <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", padding: "16px", fontFamily: "sans-serif" }}>
         <h2 style={{ textAlign: "center", color: "#10b981" }}>Painel Admin</h2>
-        <button onClick={() => setTela("lobby")} style={{ marginBottom: "20px", padding: "10px", background: "#3b82f6", color: "#fff", border: "none", borderRadius: "8px" }}>Voltar ao Lobby</button>
-        <h3>Depósitos Pendentes:</h3>
-        {depositosPendentes.length === 0 && <p>Nenhum depósito pendente.</p>}
-        {depositosPendentes.map(dep => (
-          <div key={dep.id} style={{ background: "#1f2937", padding: "12px", borderRadius: "8px", marginBottom: "10px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div>
-              <p style={{ margin: 0 }}>Jogador: {dep.jogadores?.nome || dep.jogador_id}</p>
-              <p style={{ margin: 0, color: "#10b981" }}>R$ {dep.valor.toFixed(2)}</p>
-            </div>
-            <button onClick={() => aprovarDeposito(dep)} style={{ padding: "8px 16px", background: "#10b981", color: "#fff", border: "none", borderRadius: "6px", fontWeight: "bold" }}>Aprovar</button>
+        
+        <div style={{ display: "flex", gap: "8px", marginBottom: "20px" }}>
+          <button onClick={() => setAbaAdmin("pendentes")} style={{ flex: 1, padding: "10px", background: abaAdmin === "pendentes" ? "#10b981" : "#1f2937", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Pendentes</button>
+          <button onClick={() => setAbaAdmin("historico")} style={{ flex: 1, padding: "10px", background: abaAdmin === "historico" ? "#10b981" : "#1f2937", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Histórico</button>
+        </div>
+
+        {abaAdmin === "pendentes" && (
+          <div>
+            <h3 style={{ color: "#fcd34d" }}>Depósitos Pendentes</h3>
+            {depositosPendentes.length === 0 && <p>Nenhum depósito pendente.</p>}
+            {depositosPendentes.map(dep => (
+              <div key={dep.id} style={{ background: "#1f2937", padding: "12px", borderRadius: "8px", marginBottom: "10px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ fontWeight: "bold" }}>{dep.jogadores?.nome || dep.nome_pagador}</span>
+                  <span style={{ color: "#10b981", fontWeight: "bold" }}>R$ {dep.valor.toFixed(2)}</span>
+                </div>
+                <span style={{ fontSize: "11px", opacity: 0.6 }}>Data: {new Date(dep.criado_em).toLocaleString('pt-BR')}</span>
+                <button onClick={() => aprovarDeposito(dep)} style={{ padding: "8px", background: "#10b981", color: "#fff", border: "none", borderRadius: "6px", fontWeight: "bold" }}>Aprovar e Creditar Saldo + Bônus</button>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
+
+        {abaAdmin === "historico" && (
+          <div>
+            <h3 style={{ color: "#fcd34d" }}>Histórico de Aprovações</h3>
+            {depositosHistorico.length === 0 && <p>Nenhum depósito aprovado ainda.</p>}
+            {depositosHistorico.map(dep => (
+              <div key={dep.id} style={{ background: "#1f2937", padding: "12px", borderRadius: "8px", marginBottom: "10px", display: "flex", flexDirection: "column", gap: "4px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ fontWeight: "bold" }}>{dep.jogadores?.nome || dep.nome_pagador}</span>
+                  <span style={{ color: "#10b981", fontWeight: "bold" }}>R$ {dep.valor.toFixed(2)}</span>
+                </div>
+                <span style={{ fontSize: "11px", opacity: 0.6 }}>Aprovado em: {new Date(dep.criado_em).toLocaleString('pt-BR')}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button onClick={() => setTela("lobby")} style={{ marginTop: "20px", width: "100%", padding: "12px", background: "#3b82f6", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Voltar ao Lobby</button>
       </div>
     );
   }
@@ -222,7 +256,7 @@ export default function App() {
           🃏 Jogar contra o Poker Web
         </button>
 
-        <button onClick={() => setTela("deposito")} style={{ width: "100%", padding: "12px", borderRadius: "8px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>
+        <button onClick={() => { setTela("deposito"); setQrCodeGerado(false); }} style={{ width: "100%", padding: "12px", borderRadius: "8px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>
           💰 Depositar para Jogar
         </button>
 
@@ -240,21 +274,40 @@ export default function App() {
     return (
       <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px", fontFamily: "sans-serif" }}>
         <h2 style={{ color: "#10b981", marginBottom: "16px" }}>Depósito</h2>
-        <p style={{ fontSize: "14px", textAlign: "center", marginBottom: "20px", maxWidth: "300px" }}>
-          Escolha o valor do depósito. Mínimo de R$ 20,00. Você será redirecionado para o pagamento.
-        </p>
         
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px", width: "100%", maxWidth: "300px" }}>
-          <button onClick={() => declararDeposito(20)} style={{ padding: "12px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Depositar R$ 20,00</button>
-          <button onClick={() => declararDeposito(50)} style={{ padding: "12px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Depositar R$ 50,00</button>
-          <button onClick={() => declararDeposito(100)} style={{ padding: "12px", background: "#10b981", color: "#fff", border: "none", borderRadius: "8px", fontWeight: "bold" }}>Depositar R$ 100,00</button>
-          <button onClick={() => setTela("lobby")} style={{ marginTop: "10px", padding: "10px", background: "transparent", border: "1px solid #ef4444", color: "#ef4444", borderRadius: "8px" }}>Voltar</button>
+        <div style={{ background: "#1f2937", border: "1px solid #10b981", padding: "10px", borderRadius: "8px", marginBottom: "20px", textAlign: "center", maxWidth: "320px" }}>
+          <p style={{ margin: 0, fontSize: "13px", color: "#10b981", fontWeight: "bold" }}>🎁 BÔNUS DE BOAS-VINDAS</p>
+          <p style={{ margin: "4px 0 0 0", fontSize: "12px", color: "#d1d5db" }}>Deposite qualquer valor (mín. R$ 1) e ganhe <strong>R$ 100,00</strong> em fichas de bônus!</p>
         </div>
+
+        {!qrCodeGerado ? (
+          <div style={{ width: "100%", maxWidth: "320px", display: "flex", flexDirection: "column", gap: "10px" }}>
+            <label style={{ fontSize: "12px", opacity: 0.7 }}>Nome completo do pagador:</label>
+            <input type="text" placeholder="Digite seu nome completo" value={nomePagador} onChange={e => setNomePagador(e.target.value)} style={{ padding: "12px", borderRadius: "8px", border: "none", fontSize: "14px" }} />
+            <label style={{ fontSize: "12px", opacity: 0.7, marginTop: "8px" }}>Escolha o valor do depósito:</label>
+            <div style={{ display: "flex", gap: "8px", justifyContent: "space-between" }}>
+              {[1, 5, 10, 20].map(v => (
+                <button key={v} onClick={() => setValorDeposito(v)} style={{ flex: 1, padding: "12px", borderRadius: "8px", border: valorDeposito === v ? "2px solid #10b981" : "1px solid #374151", background: valorDeposito === v ? "#10b98120" : "transparent", color: valorDeposito === v ? "#10b981" : "#fff", fontWeight: "bold", fontSize: "14px" }}>R$ {v}</button>
+              ))}
+            </div>
+            <button onClick={gerarDeposito} style={{ marginTop: "16px", padding: "14px", borderRadius: "8px", border: "none", background: "#10b981", color: "#fff", fontWeight: "bold", fontSize: "16px" }}>Gerar QR Code de Pagamento</button>
+            <button onClick={() => setTela("lobby")} style={{ padding: "10px", background: "transparent", border: "1px solid #ef4444", color: "#ef4444", borderRadius: "8px" }}>Voltar</button>
+          </div>
+        ) : (
+          <div style={{ width: "100%", maxWidth: "320px", display: "flex", flexDirection: "column", alignItems: "center", gap: "12px" }}>
+            <p style={{ fontSize: "14px", textAlign: "center" }}>Escaneie o QR Code com o app do seu banco ou copie o código abaixo:</p>
+            <div style={{ background: "#fff", padding: "16px", borderRadius: "12px" }}><QRCodeSVG value={PIX_COPIA_E_COLA} size={200} /></div>
+            <textarea readOnly value={PIX_COPIA_E_COLA} style={{ width: "100%", height: "80px", padding: "10px", borderRadius: "8px", border: "1px solid #374151", background: "#111827", color: "#fff", fontSize: "10px", resize: "none" }} />
+            <button onClick={() => { navigator.clipboard.writeText(PIX_COPIA_E_COLA); alert("Código Pix copiado!"); }} style={{ width: "100%", padding: "12px", borderRadius: "8px", border: "none", background: "#3b82f6", color: "#fff", fontWeight: "bold" }}>📋 Copiar Código Pix</button>
+            <p style={{ fontSize: "11px", color: "#fcd34d", textAlign: "center" }}>Após pagar, aguarde a confirmação do administrador. O saldo e o bônus serão creditados em instantes.</p>
+            <button onClick={() => setTela("lobby")} style={{ padding: "10px", background: "transparent", border: "1px solid #ef4444", color: "#ef4444", borderRadius: "8px", width: "100%" }}>Voltar ao Lobby</button>
+          </div>
+        )}
       </div>
     );
   }
 
-  // TELA MODO SOLO (BOT)
+  // TELA MODO SOLO
   return (
     <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "8px", fontFamily: "sans-serif" }}>
       <div style={{ width: "100%", maxWidth: "380px", background: "#14532d", border: "6px solid #78350f", borderRadius: "40px", padding: "12px", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", minHeight: "500px" }}>
