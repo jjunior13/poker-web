@@ -162,7 +162,6 @@ export default function App() {
     somCarta();
   }
 
-  // --- FUNÇÃO CORRIGIDA PARA ATUALIZAR O SALDO ---
   async function finalizarJogo() {
     const master = jogadores.find(j => j.assento === 1);
     const jogador2 = jogadores.find(j => j.assento === 2);
