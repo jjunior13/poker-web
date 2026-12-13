@@ -138,14 +138,21 @@ export default function App() {
       if (m) setMesa(m);
       const { data: js } = await supabase.from('jogadores_mesa').select('*').eq('mesa_id', sala.id).order('assento');
       if (js) setJogadores(js);
+      
+      // Atualiza o saldo atual da tabela principal
+      if (jogadorId) {
+        const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
+        if (jog) setSaldoAtual(jog.saldo);
+      }
     }
     syncData();
     const channel = supabase.channel(`mesa_${sala.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mesas', filter: `id=eq.${sala.id}` }, () => syncData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'jogadores_mesa', filter: `mesa_id=eq.${sala.id}` }, () => syncData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'jogadores', filter: `id=eq.${jogadorId}` }, () => syncData())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [sala]);
+  }, [sala, jogadorId]);
 
   async function iniciarRodada() {
     const baralho = criarBaralho();
@@ -163,7 +170,6 @@ export default function App() {
     somCarta();
   }
 
-  // --- FUNÇÃO FINALIZAR JOGO CORRIGIDA ---
   async function finalizarJogo() {
     const master = jogadores.find(j => j.assento === 1);
     const jogador2 = jogadores.find(j => j.assento === 2);
@@ -188,7 +194,7 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // CORREÇÃO: Busca o saldo atualizado do banco e soma o pote
+      // CORREÇÃO: Busca o saldo atualizado na tabela PRINCIPAL e soma o pote
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) {
         const novoSaldo = jog.saldo + mesa.pote;
@@ -211,9 +217,14 @@ export default function App() {
     if (tipo === "raise") custo = valor;
     if (tipo === "moeda5") custo = 5;
 
-    if (minhaInfo.saldo < custo) return alert("Saldo insuficiente.");
+    if (saldoAtual < custo) return alert("Saldo insuficiente.");
 
-    await supabase.from('jogadores_mesa').update({ saldo: minhaInfo.saldo - custo, aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
+    // Desconta o saldo da tabela PRINCIPAL
+    await supabase.from('jogadores').update({ saldo: saldoAtual - custo }).eq('id', jogadorId);
+    setSaldoAtual(saldoAtual - custo);
+    
+    // Atualiza a aposta na mesa
+    await supabase.from('jogadores_mesa').update({ aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
     
     let prox = 1;
     
@@ -256,7 +267,7 @@ export default function App() {
           let prox = 2;
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
           
-          // CORREÇÃO: Quando o bot desiste, busca o saldo e soma o pote
+          // CORREÇÃO: Quando o bot desiste, busca o saldo atual na tabela PRINCIPAL e soma o pote
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
           if (jog) {
             const novoSaldo = jog.saldo + mesa.pote;
@@ -332,7 +343,7 @@ export default function App() {
         
         <div style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "0 10px" }}>
           <div style={{ fontSize: "12px", fontWeight: "bold", color: "#fcd34d" }}>Mesa: {sala?.codigo}</div>
-          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#10b981" }}>Saldo: ${minhaInfo?.saldo.toFixed(2)}</div>
+          <div style={{ fontSize: "12px", fontWeight: "bold", color: "#10b981" }}>Saldo: ${saldoAtual.toFixed(2)}</div>
         </div>
         
         <div style={{ fontSize: "14px", fontWeight: "bold", color: "#fcd34d" }}>Pote: ${mesa?.pote}</div>
