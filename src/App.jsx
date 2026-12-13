@@ -19,6 +19,7 @@ export default function App() {
   const [jogadores, setJogadores] = useState([]);
   const [meuAssento, setMeuAssento] = useState(null);
   const [saldoAtual, setSaldoAtual] = useState(0);
+  const [acaoPendente, setAcaoPendente] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -131,11 +132,15 @@ export default function App() {
     setSala(null); setTela("lobby"); setMesa(null); setJogadores([]); setMeuAssento(null);
   }
 
+  // SINCRONIZAÇÃO SIMPLIFICADA (EVITA LOOP)
   useEffect(() => {
     if (!sala) return;
-    async function syncData() {
+    
+    // Busca inicial
+    async function carregarDados() {
       const { data: m } = await supabase.from('mesas').select('*').eq('id', sala.id).single();
       if (m) setMesa(m);
+      
       const { data: js } = await supabase.from('jogadores_mesa').select('*').eq('mesa_id', sala.id).order('assento');
       if (js) setJogadores(js);
       
@@ -144,16 +149,25 @@ export default function App() {
         if (jog) setSaldoAtual(jog.saldo);
       }
     }
-    syncData();
+    carregarDados();
+
+    // Listener em tempo real
     const channel = supabase.channel(`mesa_${sala.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'mesas', filter: `id=eq.${sala.id}` }, () => syncData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'jogadores_mesa', filter: `mesa_id=eq.${sala.id}` }, () => syncData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'jogadores', filter: `id=eq.${jogadorId}` }, () => syncData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'mesas', filter: `id=eq.${sala.id}` }, (payload) => {
+        setMesa(payload.new);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'jogadores_mesa', filter: `mesa_id=eq.${sala.id}` }, () => {
+        supabase.from('jogadores_mesa').select('*').eq('mesa_id', sala.id).order('assento').then(({ data }) => {
+          if (data) setJogadores(data);
+        });
+      })
       .subscribe();
+      
     return () => { supabase.removeChannel(channel); };
   }, [sala, jogadorId]);
 
   async function iniciarRodada() {
+    setAcaoPendente(true);
     const baralho = criarBaralho();
     let idx = 0;
     const updates = jogadores.map(j => {
@@ -167,6 +181,7 @@ export default function App() {
       status: 'jogando', baralho: baralho.slice(idx, idx+5), cartas_mesa: 0, pote: 5, aposta_atual: 5, turno_assento: 2 
     }).eq('id', sala.id);
     somCarta();
+    setAcaoPendente(false);
   }
 
   async function finalizarJogo() {
@@ -207,34 +222,44 @@ export default function App() {
   }
 
   async function acao(tipo, valor = 0) {
-    if (mesa.turno_assento !== meuAssento) return alert("Não é sua vez!");
-    const minhaInfo = jogadores.find(j => j.assento === meuAssento);
-    
-    let custo = 0;
-    if (tipo === "pagar") custo = mesa.aposta_atual - (minhaInfo.aposta_rodada || 0);
-    if (tipo === "raise") custo = valor;
-    if (tipo === "moeda5") custo = 5;
+    if (acaoPendente) return;
+    setAcaoPendente(true);
 
-    if (saldoAtual < custo) return alert("Saldo insuficiente.");
+    try {
+      if (mesa.turno_assento !== meuAssento) throw new Error("Não é sua vez!");
+      const minhaInfo = jogadores.find(j => j.assento === meuAssento);
+      
+      let custo = 0;
+      if (tipo === "pagar") custo = mesa.aposta_atual - (minhaInfo.aposta_rodada || 0);
+      if (tipo === "raise") custo = valor;
+      if (tipo === "moeda5") custo = 5;
 
-    await supabase.from('jogadores').update({ saldo: saldoAtual - custo }).eq('id', jogadorId);
-    setSaldoAtual(saldoAtual - custo);
-    
-    await supabase.from('jogadores_mesa').update({ aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
-    
-    let prox = 1; // Passa para o Bot
-    
-    let novaFase = mesa.cartas_mesa;
-    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 0;
-    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 3;
-    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 4;
+      if (saldoAtual < custo) throw new Error("Saldo insuficiente.");
 
-    if (mesa.cartas_mesa === 4 && tipo === "pagar") {
-      await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 4 }).eq('id', sala.id);
-      return;
+      await supabase.from('jogadores').update({ saldo: saldoAtual - custo }).eq('id', jogadorId);
+      setSaldoAtual(saldoAtual - custo);
+      
+      await supabase.from('jogadores_mesa').update({ aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
+      
+      let prox = 1;
+      
+      let novaFase = mesa.cartas_mesa;
+      if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 0;
+      else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 3;
+      else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 4;
+
+      if (mesa.cartas_mesa === 4 && tipo === "pagar") {
+        await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 4 }).eq('id', sala.id);
+        setAcaoPendente(false);
+        return;
+      }
+
+      await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setAcaoPendente(false);
     }
-
-    await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
   // --- LÓGICA DO BOT (MASTER) ---
@@ -382,21 +407,21 @@ export default function App() {
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", width: "100%", marginTop: "auto" }}>
           {mesa?.status === 'aguardando' ? (
              <div style={{ textAlign: "center" }}>
-               <button onClick={iniciarRodada} style={{ padding: "12px 24px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", fontSize: "16px" }}>Nova Rodada</button>
+               <button onClick={iniciarRodada} disabled={acaoPendente} style={{ padding: "12px 24px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", fontSize: "16px" }}>{acaoPendente ? "Carregando..." : "Nova Rodada"}</button>
              </div>
           ) : mesa?.status === 'finalizada' ? (
              <div style={{ textAlign: "center" }}>
                 <p style={{ fontSize: "14px", color: "#fcd34d", fontWeight: "bold", marginBottom: "8px" }}>{mesa?.vencedor_msg}</p>
-                <button onClick={iniciarRodada} style={{ padding: "12px 24px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", fontSize: "16px" }}>Nova Rodada</button>
+                <button onClick={iniciarRodada} disabled={acaoPendente} style={{ padding: "12px 24px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", fontSize: "16px" }}>{acaoPendente ? "Carregando..." : "Nova Rodada"}</button>
              </div>
           ) : (
              <div style={{ textAlign: "center" }}>
                 <p style={{ fontSize: "12px", color: "#fcd34d", marginBottom: "8px" }}>{minhaVez ? "Sua vez!" : "Aguarde..."}</p>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }}>
-                  <button onClick={() => acao("fold")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold" }}>Fold</button>
-                  <button onClick={() => acao("pagar")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold" }}>Check/Pagar</button>
-                  <button onClick={() => acao("raise", 50)} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>Raise $50</button>
-                  <button onClick={() => acao("moeda5")} disabled={!minhaVez} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #eab308", background: "transparent", color: "#eab308", fontWeight: "bold" }}>🪙 +$5</button>
+                  <button onClick={() => acao("fold")} disabled={!minhaVez || acaoPendente} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #ef4444", background: "transparent", color: "#ef4444", fontWeight: "bold" }}>Fold</button>
+                  <button onClick={() => acao("pagar")} disabled={!minhaVez || acaoPendente} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #9ca3af", background: "transparent", color: "#9ca3af", fontWeight: "bold" }}>Check/Pagar</button>
+                  <button onClick={() => acao("raise", 50)} disabled={!minhaVez || acaoPendente} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #3b82f6", background: "transparent", color: "#3b82f6", fontWeight: "bold" }}>Raise $50</button>
+                  <button onClick={() => acao("moeda5")} disabled={!minhaVez || acaoPendente} style={{ padding: "10px 16px", borderRadius: "20px", border: "1px solid #eab308", background: "transparent", color: "#eab308", fontWeight: "bold" }}>🪙 +$5</button>
                 </div>
              </div>
           )}
