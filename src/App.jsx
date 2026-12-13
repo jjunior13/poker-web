@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Logo from "./Logo";
 import Carta from "./Carta";
-import { criarBaralho, avaliarMao, forcaDaMao, somCarta, somFicha, somVitoria } from "./poker";
+import { criarBaralho, avaliarMao, somCarta, somFicha, somVitoria } from "./poker";
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -186,6 +186,7 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
+      // CORREÇÃO: Soma o valor total do pote ao saldo do jogador no banco
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
     } else {
@@ -225,7 +226,7 @@ export default function App() {
     await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
-  // --- LÓGICA DO BOT (MASTER) INTELIGENTE ---
+  // --- LÓGICA DO BOT (MASTER) ---
   useEffect(() => {
     if (!sala || !mesa || mesa.status !== 'jogando') return;
     if (mesa.turno_assento === 1) {
@@ -233,33 +234,17 @@ export default function App() {
         const botInfo = jogadores.find(j => j.assento === 1);
         if (!botInfo) return;
         
-        // Avalia a força da mão do bot (0 a 8)
         const forca = forcaDaMao([...botInfo.mao, ...mesa.baralho.slice(0, mesa.cartas_mesa)]);
-        
         let tipoAcao = "pagar";
         let valorAposta = 0;
         let custo = mesa.aposta_atual - (botInfo.aposta_rodada || 0);
 
-        // Estratégia do Bot:
-        // Se a mão for forte (Trinca ou melhor), ele aumenta a aposta (Raise)
-        if (forca >= 3) {
-          tipoAcao = "raise";
-          valorAposta = mesa.aposta_atual + 20; // Raise de 20
-        } 
-        // Se a mão for média (Par), ele paga para ver as próximas cartas
-        else if (forca === 2) {
-          tipoAcao = "pagar";
-        }
-        // Se a mão for fraca, ele pode Blefar (10% de chance) ou Desistir
+        if (forca >= 3) { tipoAcao = "raise"; valorAposta = mesa.aposta_atual + 20; }
+        else if (forca === 2) { tipoAcao = "pagar"; }
         else {
-          if (Math.random() < 0.10 && mesa.aposta_atual < 20) {
-             tipoAcao = "raise"; // Blefe!
-             valorAposta = mesa.aposta_atual + 10;
-          } else if (mesa.aposta_atual > 20) {
-             tipoAcao = "fold"; // Desiste se a aposta estiver alta
-          } else {
-             tipoAcao = "pagar"; // Paga se a aposta for baixa
-          }
+          if (Math.random() < 0.10 && mesa.aposta_atual < 20) { tipoAcao = "raise"; valorAposta = mesa.aposta_atual + 10; }
+          else if (mesa.aposta_atual > 20) { tipoAcao = "fold"; }
+          else { tipoAcao = "pagar"; }
         }
 
         if (tipoAcao === "fold") {
@@ -267,6 +252,9 @@ export default function App() {
           let prox = mesa.turno_assento + 1;
           if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
+          // Credita o pote se o bot desistir
+          const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
+          if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
           somVitoria();
           return;
         }
@@ -296,7 +284,7 @@ export default function App() {
           if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
           await supabase.from('mesas').update({ turno_assento: prox }).eq('id', sala.id);
         }
-      }, 800); // 0.8 segundos de "pensamento" para parecer real
+      }, 800);
     }
   }, [mesa?.turno_assento, sala, mesa?.cartas_mesa]);
 
