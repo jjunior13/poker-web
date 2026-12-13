@@ -153,7 +153,6 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala, jogadorId]);
 
-  // --- INICIAR RODADA ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
@@ -164,7 +163,6 @@ export default function App() {
     });
     await Promise.all(updates);
     
-    // Define o turno para o JOGADOR (assento 2) começar no Pré-Flop
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: baralho.slice(idx, idx+5), cartas_mesa: 0, pote: 5, aposta_atual: 5, turno_assento: 2 
     }).eq('id', sala.id);
