@@ -15,8 +15,8 @@ export default function App() {
   
   const [tela, setTela] = useState("loading");
   const [sala, setSala] = useState(null);
-  const [salasAbertas, setSalasAbertas] = useState([]);
   
+  // Multiplayer
   const [mesa, setMesa] = useState(null);
   const [jogadores, setJogadores] = useState([]);
   const [meuAssento, setMeuAssento] = useState(null);
@@ -48,17 +48,6 @@ export default function App() {
 
     return () => { authListener.subscription.unsubscribe(); clearInterval(intervalo); };
   }, []);
-
-  useEffect(() => {
-    if (tela !== "lobby") return;
-    const buscarSalas = async () => {
-      const { data } = await supabase.from('mesas').select('codigo').eq('status', 'aguardando');
-      if (data) setSalasAbertas(data);
-    };
-    buscarSalas();
-    const sub = supabase.channel('lobby').on('postgres_changes', { event: '*', schema: 'public', table: 'mesas' }, () => buscarSalas()).subscribe();
-    return () => { supabase.removeChannel(sub); };
-  }, [tela]);
 
   async function buscarJogador(authUser) {
     try {
@@ -138,13 +127,11 @@ export default function App() {
     } else { setSoloMsg("Sua vez novamente..."); }
   }
 
-  // --- MULTIPLAYER ---
+  // --- MULTIPLAYER (Mantido internamente para compatibilidade) ---
   async function entrarNaMesaAberta() {
     try {
       const { data: mesas } = await supabase.from('mesas').select('*').eq('status', 'aguardando');
-      
       if (!mesas || mesas.length === 0) {
-        // Se não existir mesa, cria uma
         const codigo = Math.random().toString(36).substring(2, 8).toUpperCase();
         const { data: mesaData } = await supabase.from('mesas').insert([{ 
           codigo, status: 'aguardando', pote: 0, cartas_mesa: 0, aposta_atual: 0, turno_assento: 1, baralho: [], dealer_assento: 1
@@ -160,10 +147,7 @@ export default function App() {
       } else {
         const mesaAberta = mesas[0];
         const { data: jogadoresAtuais } = await supabase.from('jogadores_mesa').select('*').eq('mesa_id', mesaAberta.id);
-        
-        if (jogadoresAtuais.length >= 3) {
-          return alert("Todas as mesas estão cheias.");
-        }
+        if (jogadoresAtuais.length >= 3) return alert("Todas as mesas estão cheias.");
 
         let assento = 2; if (jogadoresAtuais.some(j => j.assento === 2)) assento = 3;
 
@@ -371,27 +355,9 @@ export default function App() {
       <p style={{ margin: "16px 0", fontSize: "14px", opacity: 0.8 }}>Olá, {usuario.user_metadata?.nome || usuario.email}</p>
       
       <div style={{ background: "#1f2937", padding: "20px", borderRadius: "12px", width: "100%", maxWidth: "320px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        
         <button onClick={jogarPokerWeb} style={{ padding: "16px", borderRadius: "8px", border: "none", background: "linear-gradient(135deg, #10b981, #047857)", color: "#fff", fontWeight: "bold", fontSize: "18px", cursor: "pointer", boxShadow: "0 4px 12px rgba(16, 185, 129, 0.3)" }}>
           🃏 Jogar contra o Poker Web
         </button>
-
-        <div style={{ textAlign: "center", fontSize: "12px", opacity: 0.5, margin: "8px 0" }}>MULTIPLAYER</div>
-
-        <button onClick={entrarNaMesaAberta} style={{ padding: "12px", borderRadius: "8px", border: "none", background: "#3b82f6", color: "#fff", fontWeight: "bold", fontSize: "14px", cursor: "pointer" }}>
-          👥 Entrar em Mesa Aberta
-        </button>
-
-        {salasAbertas.length > 0 && (
-          <div style={{ marginTop: "10px" }}>
-            <p style={{ fontSize: "12px", opacity: 0.6, marginBottom: "6px" }}>Mesas aguardando:</p>
-            {salasAbertas.map(s => (
-               <button key={s.codigo} onClick={entrarNaMesaAberta} style={{ display: "block", width: "100%", padding: "10px", marginBottom: "6px", borderRadius: "6px", border: "1px solid #10b981", background: "transparent", color: "#10b981", fontWeight: "bold", fontSize: "13px" }}>
-                 Mesa {s.codigo} (Entrar)
-               </button>
-            ))}
-          </div>
-        )}
       </div>
       <button onClick={deslogar} style={{ marginTop: "20px", background: "none", border: "none", color: "#ef4444", textDecoration: "underline" }}>Sair da conta</button>
     </div>
