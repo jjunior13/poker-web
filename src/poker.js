@@ -1,6 +1,5 @@
 export const valoresOrdem = { "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "10": 10, "J": 11, "Q": 12, "K": 13, "A": 14 };
 
-// --- GERADOR DE SONS NATIVO ---
 let audioCtx = null;
 function getAudioCtx() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -36,7 +35,7 @@ export function somFicha() {
 export function somVitoria() {
   try {
     const ctx = getAudioCtx();
-    const notes = [523.25, 659.25, 783.99, 1046.50]; // C, E, G, C
+    const notes = [523.25, 659.25, 783.99, 1046.50];
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator(); const gain = ctx.createGain();
       osc.type = "sine"; osc.frequency.value = freq;
@@ -58,9 +57,7 @@ export function criarBaralho() {
 
 export function forcaDaMao(cartas) {
   const maxRepeticao = Math.max(...Object.values(cartas.reduce((acc, c) => { acc[c.valor] = (acc[c.valor] || 0) + 1; return acc; }, {})));
-  if (maxRepeticao === 4) return 8;
-  if (maxRepeticao === 3) return 5;
-  if (maxRepeticao === 2) return 3;
+  if (maxRepeticao === 4) return 8; if (maxRepeticao === 3) return 5; if (maxRepeticao === 2) return 3;
   if (Math.max(...cartas.map(c => valoresOrdem[c.valor])) >= 10) return 2;
   return 1;
 }
