@@ -18,6 +18,7 @@ export default function App() {
   const [mesa, setMesa] = useState(null);
   const [jogadores, setJogadores] = useState([]);
   const [meuAssento, setMeuAssento] = useState(null);
+  const [saldoInicialRodada, setSaldoInicialRodada] = useState(0);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -147,6 +148,10 @@ export default function App() {
   }, [sala]);
 
   async function iniciarRodada() {
+    // Salva o saldo atual como "saldo inicial da rodada" para cálculo posterior
+    const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
+    if (jog) setSaldoInicialRodada(jog.saldo);
+
     const baralho = criarBaralho();
     let idx = 0;
     const updates = jogadores.map(j => {
@@ -162,6 +167,7 @@ export default function App() {
     somCarta();
   }
 
+  // --- FUNÇÃO FINALIZAR JOGO (CORREÇÃO DEFINITIVA DO SALDO) ---
   async function finalizarJogo() {
     const master = jogadores.find(j => j.assento === 1);
     const jogador2 = jogadores.find(j => j.assento === 2);
@@ -186,14 +192,13 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // BUSCA O SALDO ATUALIZADO DO BANCO E SOMA O POTE
-      const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
-      if (jog) {
-        const novoSaldo = jog.saldo + mesa.pote;
-        await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
-      }
+      // O SALDO FINAL É: SALDO INICIAL + TODO O POTE (suas apostas + apostas do bot)
+      const novoSaldo = saldoInicialRodada + mesa.pote;
+      await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
     } else {
       mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
+      // Se perdeu, o saldo continua o que já estava (já foi descontado durante a rodada)
+      await supabase.from('jogadores').update({ saldo: saldoInicialRodada }).eq('id', jogadorId);
     }
 
     await supabase.from('mesas').update({ status: 'finalizada', vencedor_msg: mensagemVitoria, turno_assento: 0 }).eq('id', sala.id);
@@ -251,15 +256,11 @@ export default function App() {
         if (tipoAcao === "fold") {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           let prox = 2;
-          // SE O BOT DESISTIR, O JOGADOR GANHA O POTE
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
           
-          // BUSCA O SALDO ATUALIZADO E SOMA O POTE
-          const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
-          if (jog) {
-            const novoSaldo = jog.saldo + mesa.pote;
-            await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
-          }
+          // SE O BOT DESISTIR, O JOGADOR GANHA O POTE
+          const novoSaldo = saldoInicialRodada + mesa.pote;
+          await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
           somVitoria();
           return;
         }
