@@ -146,6 +146,7 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
+  // --- INICIA A RODADA (DISTRIBUI 2 CARTAS PARA CADA UM) ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
@@ -156,6 +157,7 @@ export default function App() {
     });
     await Promise.all(updates);
     
+    // A mesa começa sem cartas comunitárias (cartas_mesa = 0)
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: baralho.slice(idx, idx+5), cartas_mesa: 0, pote: 5, aposta_atual: 5, turno_assento: 2 
     }).eq('id', sala.id);
@@ -165,7 +167,6 @@ export default function App() {
   async function finalizarJogo() {
     const master = jogadores.find(j => j.assento === 1);
     const jogador2 = jogadores.find(j => j.assento === 2);
-    
     if (!master || !jogador2) return;
 
     const cartasJ = [...jogador2.mao, ...mesa.baralho.slice(0, 5)];
@@ -179,7 +180,6 @@ export default function App() {
     if (resJ.forca > resB.forca) jogadorGanhou = true;
     else if (resB.forca > resJ.forca) jogadorGanhou = false;
     else {
-      // DESEMPATE EXATO: Compara o array de pontuação (ex: [2, 13, 9, 5] vs [2, 11, 9, 5])
       for (let i = 0; i < Math.min(resJ.desempate.length, resB.desempate.length); i++) {
         if (resJ.desempate[i] > resB.desempate[i]) { jogadorGanhou = true; break; }
         if (resB.desempate[i] > resJ.desempate[i]) { jogadorGanhou = false; break; }
@@ -188,7 +188,6 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // Soma o pote ao saldo do jogador no banco de dados do jogo
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
     } else {
@@ -214,10 +213,11 @@ export default function App() {
     let prox = mesa.turno_assento + 1;
     if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 1;
     
+    // LÓGICA CORRETA DE AVANÇO DE FASES
     let novaFase = mesa.cartas_mesa;
-    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3;
-    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4;
-    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 5;
+    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3; // Flop
+    else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4; // Turn
+    else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 5; // River
 
     if (novaFase === 5) {
       await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
