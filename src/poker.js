@@ -7,6 +7,13 @@ export function somFicha() { try { const ctx = getAudioCtx(); const o = ctx.crea
 export function somVitoria() { try { const ctx = getAudioCtx(); const n = [523.25, 659.25, 783.99, 1046.50]; n.forEach((freq, i) => { const o = ctx.createOscillator(); const g = ctx.createGain(); o.type = "sine"; o.frequency.value = freq; g.gain.setValueAtTime(0, ctx.currentTime + i * 0.1); g.gain.linearRampToValueAtTime(0.2, ctx.currentTime + i * 0.1 + 0.05); g.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + i * 0.1 + 0.3); o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + i * 0.1); o.stop(ctx.currentTime + i * 0.1 + 0.3); }); } catch (e) {} }
 export function criarBaralho() { const n = [{ simbolo: "♠", cor: "preto" }, { simbolo: "♥", cor: "vermelho" }, { simbolo: "♦", cor: "vermelho" }, { simbolo: "♣", cor: "preto" }]; const v = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]; let b = []; for (let x of n) { for (let y of v) { b.push({ valor: y, naipe: x.simbolo, cor: x.cor }); } } return b.sort(() => Math.random() - 0.5); }
 
+export function forcaDaMao(cartas) {
+  const maxRepeticao = Math.max(...Object.values(cartas.reduce((acc, c) => { acc[c.valor] = (acc[c.valor] || 0) + 1; return acc; }, {})));
+  if (maxRepeticao === 4) return 8; if (maxRepeticao === 3) return 5; if (maxRepeticao === 2) return 3;
+  if (Math.max(...cartas.map(c => valoresOrdem[c.valor])) >= 10) return 2;
+  return 1;
+}
+
 export function avaliarMao(cartas) {
   const valores = cartas.map(c => valoresOrdem[c.valor]).sort((a, b) => b - a);
   const contagem = {};
