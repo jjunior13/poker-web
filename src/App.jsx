@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Logo from "./Logo";
 import Carta from "./Carta";
-import { criarBaralho, avaliarMao, forcaDaMao, somCarta, somFicha, somVitoria } from "./poker";
+import { criarBaralho, avaliarMao, somCarta, somFicha, somVitoria } from "./poker";
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -162,6 +162,34 @@ export default function App() {
     somCarta();
   }
 
+  async function finalizarJogo() {
+    const master = jogadores.find(j => j.assento === 1);
+    const jogador2 = jogadores.find(j => j.assento === 2);
+    
+    if (!master || !jogador2) return;
+
+    const cartasJ = [...jogador2.mao, ...mesa.baralho.slice(0, 5)];
+    const resJ = avaliarMao(cartasJ);
+    const cartasB = [...master.mao, ...mesa.baralho.slice(0, 5)];
+    const resB = avaliarMao(cartasB);
+
+    let mensagemVitoria = "";
+    if (resJ.forca > resB.forca) mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
+    else if (resB.forca > resJ.forca) mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
+    else {
+      // Desempate exato usando o array de desempate ordenado
+      let ganhouJ = false;
+      for (let i = 0; i < Math.min(resJ.desempate.length, resB.desempate.length); i++) {
+        if (resJ.desempate[i] > resB.desempate[i]) { ganhouJ = true; break; }
+        if (resB.desempate[i] > resJ.desempate[i]) { ganhouJ = false; break; }
+      }
+      if (ganhouJ) mensagemVitoria = `🏆 Você ganhou com ${resJ.nome} (Desempate)!`;
+      else mensagemVitoria = `❌ Master ganhou com ${resB.nome} (Desempate).`;
+    }
+
+    await supabase.from('mesas').update({ status: 'finalizada', vencedor_msg: mensagemVitoria, turno_assento: 0 }).eq('id', sala.id);
+  }
+
   async function acao(tipo, valor = 0) {
     if (mesa.turno_assento !== meuAssento) return alert("Não é sua vez!");
     const minhaInfo = jogadores.find(j => j.assento === meuAssento);
@@ -184,33 +212,15 @@ export default function App() {
     else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 5;
 
     if (novaFase === 5) {
-      const cartasJ = [...minhaInfo.mao, ...mesa.baralho.slice(0, 5)];
-      const resJ = avaliarMao(cartasJ);
-      
-      const bot = jogadores.find(j => j.assento === 1);
-      const cartasB = [...bot.mao, ...mesa.baralho.slice(0, 5)];
-      const resB = avaliarMao(cartasB);
-      
-      let mensagemVitoria = "";
-      if (resJ.forca > resB.forca) mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      else if (resB.forca > resJ.forca) mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
-      else {
-        // Desempate por Carta Alta (quem tem a maior carta)
-        const maiorJ = Math.max(...cartasJ.map(c => Number(c.valor) || 10));
-        const maiorB = Math.max(...cartasB.map(c => Number(c.valor) || 10));
-        if (maiorJ > maiorB) mensagemVitoria = `🏆 Você ganhou com Carta Alta!`;
-        else if (maiorB > maiorJ) mensagemVitoria = `❌ Master ganhou com Carta Alta.`;
-        else mensagemVitoria = "🤝 Empate!";
-      }
-
-      await supabase.from('mesas').update({ status: 'finalizada', vencedor_msg: mensagemVitoria, turno_assento: 0 }).eq('id', sala.id);
+      await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
+      await finalizarJogo();
       return;
     }
 
     await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
-  // --- LÓGICA DO BOT (MASTER) - MAIS RÁPIDO ---
+  // --- LÓGICA DO BOT (MASTER) ---
   useEffect(() => {
     if (!sala || !mesa || mesa.status !== 'jogando') return;
     if (mesa.turno_assento === 1) {
@@ -218,17 +228,6 @@ export default function App() {
         const botInfo = jogadores.find(j => j.assento === 1);
         if (!botInfo) return;
         
-        const forca = forcaDaMao([...botInfo.mao, ...mesa.baralho.slice(0, mesa.cartas_mesa)]);
-        
-        if (forca === 1 && mesa.aposta_atual > 20) {
-          await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
-          let prox = mesa.turno_assento + 1;
-          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
-          await supabase.from('mesas').update({ turno_assento: prox, vencedor_msg: "🤖 Master desistiu! Você ganhou o pote.", status: 'finalizada' }).eq('id', sala.id);
-          somVitoria();
-          return;
-        }
-
         let custo = mesa.aposta_atual - (botInfo.aposta_rodada || 0);
         if (botInfo.saldo >= custo) {
           await supabase.from('jogadores_mesa').update({ saldo: botInfo.saldo - custo, aposta_rodada: mesa.aposta_atual }).eq('id', botInfo.id);
@@ -242,22 +241,8 @@ export default function App() {
           else if (mesa.cartas_mesa === 4) novaFase = 5;
 
           if (novaFase === 5) {
-             const cartasJ = [...jogadores.find(j => j.assento === 2).mao, ...mesa.baralho.slice(0, 5)];
-             const resJ = avaliarMao(cartasJ);
-             const cartasB = [...botInfo.mao, ...mesa.baralho.slice(0, 5)];
-             const resB = avaliarMao(cartasB);
-             let mensagemVitoria = "";
-             if (resJ.forca > resB.forca) mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-             else if (resB.forca > resJ.forca) mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
-             else {
-                const maiorJ = Math.max(...cartasJ.map(c => Number(c.valor) || 10));
-                const maiorB = Math.max(...cartasB.map(c => Number(c.valor) || 10));
-                if (maiorJ > maiorB) mensagemVitoria = `🏆 Você ganhou com Carta Alta!`;
-                else if (maiorB > maiorJ) mensagemVitoria = `❌ Master ganhou com Carta Alta.`;
-                else mensagemVitoria = "🤝 Empate!";
-             }
-
-             await supabase.from('mesas').update({ status: 'finalizada', vencedor_msg: mensagemVitoria, turno_assento: 0 }).eq('id', sala.id);
+             await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
+             await finalizarJogo();
              return;
           }
 
@@ -267,11 +252,12 @@ export default function App() {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           let prox = mesa.turno_assento + 1;
           if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
-          await supabase.from('mesas').update({ turno_assento: prox }).eq('id', sala.id);
+          await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
+          somVitoria();
         }
-      }, 500); // Reduzido para 0.5 segundos
+      }, 500);
     }
-  }, [mesa?.turno_assento, sala]);
+  }, [mesa?.turno_assento, sala, mesa?.cartas_mesa]);
 
   if (tela === "loading") return <div style={{ minHeight: "100vh", background: "#111827", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>Carregando...</div>;
 
