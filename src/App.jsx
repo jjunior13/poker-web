@@ -146,7 +146,7 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
-  // --- INICIA A RODADA (SÓ ACONTECE QUANDO CLICA NO BOTÃO) ---
+  // --- INICIA A RODADA (DISTRIBUI 2 CARTAS, MESA VAZIA) ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
@@ -188,6 +188,7 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
+      // CORREÇÃO MATEMÁTICA: Soma o pote ao saldo do jogador
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
     } else {
