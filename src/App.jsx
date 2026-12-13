@@ -91,7 +91,7 @@ export default function App() {
 
       if (!mesaEscolhida) {
         const codigo = Math.random().toString(36).substring(2, 8).toUpperCase();
-        const { data: novaMesa } = await supabase.from('mesas').insert([{ codigo, status: 'jogando', pote: 5, cartas_mesa: 0, aposta_atual: 5, turno_assento: 2 }]).select().single();
+        const { data: novaMesa } = await supabase.from('mesas').insert([{ codigo, status: 'aguardando', pote: 0, cartas_mesa: 0, aposta_atual: 0, turno_assento: 2 }]).select().single();
         mesaEscolhida = novaMesa;
         
         await supabase.from('jogadores_mesa').insert([{ 
@@ -146,7 +146,7 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
-  // --- INICIA A RODADA (DISTRIBUI 2 CARTAS, MESA VAZIA) ---
+  // --- INICIA A RODADA (SÓ ACONTECE QUANDO CLICA NO BOTÃO) ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
@@ -157,7 +157,7 @@ export default function App() {
     });
     await Promise.all(updates);
     
-    // A mesa começa sem cartas comunitárias (cartas_mesa = 0)
+    // A mesa começa sem cartas comunitárias (cartas_mesa = 0) e o pote vai para 5
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: baralho.slice(idx, idx+5), cartas_mesa: 0, pote: 5, aposta_atual: 5, turno_assento: 2 
     }).eq('id', sala.id);
@@ -350,13 +350,12 @@ export default function App() {
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", width: "100%", marginTop: "auto" }}>
           {mesa?.status === 'aguardando' ? (
              <div style={{ textAlign: "center" }}>
-               <p style={{ fontSize: "12px", color: "#fcd34d" }}>Aguardando jogadores...</p>
-               <button onClick={iniciarRodada} style={{ padding: "10px 20px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", marginTop: "10px" }}>Iniciar Rodada</button>
+               <button onClick={iniciarRodada} style={{ padding: "12px 24px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", fontSize: "16px" }}>Nova Rodada</button>
              </div>
           ) : mesa?.status === 'finalizada' ? (
              <div style={{ textAlign: "center" }}>
                 <p style={{ fontSize: "14px", color: "#fcd34d", fontWeight: "bold", marginBottom: "8px" }}>{mesa?.vencedor_msg}</p>
-                <button onClick={iniciarRodada} style={{ padding: "10px 20px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold" }}>Nova Rodada</button>
+                <button onClick={iniciarRodada} style={{ padding: "12px 24px", borderRadius: "20px", background: "#10b981", color: "#fff", border: "none", fontWeight: "bold", fontSize: "16px" }}>Nova Rodada</button>
              </div>
           ) : (
              <div style={{ textAlign: "center" }}>
