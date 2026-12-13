@@ -18,6 +18,7 @@ export default function App() {
   const [mesa, setMesa] = useState(null);
   const [jogadores, setJogadores] = useState([]);
   const [meuAssento, setMeuAssento] = useState(null);
+  const [saldoAtual, setSaldoAtual] = useState(0);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -61,8 +62,8 @@ export default function App() {
       if (!data) {
         const nomePadrao = authUser.user_metadata?.nome || authUser.email.split('@')[0];
         const { data: novo } = await supabase.from('jogadores').insert([{ auth_id: authUser.id, nome: nomePadrao, saldo: 0 }]).select().single();
-        if (novo) setJogadorId(novo.id);
-      } else { setJogadorId(data.id); }
+        if (novo) { setJogadorId(novo.id); setSaldoAtual(novo.saldo); }
+      } else { setJogadorId(data.id); setSaldoAtual(data.saldo); }
       setTela("lobby");
     } catch (e) { setTela("lobby"); }
   }
@@ -187,10 +188,12 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // CORREÇÃO: Busca o saldo atual no banco e soma o pote total
+      // CORREÇÃO: Busca o saldo atualizado do banco e soma o pote
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) {
-        await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
+        const novoSaldo = jog.saldo + mesa.pote;
+        await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
+        setSaldoAtual(novoSaldo);
       }
     } else {
       mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
@@ -256,7 +259,9 @@ export default function App() {
           // CORREÇÃO: Quando o bot desiste, busca o saldo e soma o pote
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
           if (jog) {
-            await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
+            const novoSaldo = jog.saldo + mesa.pote;
+            await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
+            setSaldoAtual(novoSaldo);
           }
           somVitoria();
           return;
