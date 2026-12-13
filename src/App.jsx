@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Logo from "./Logo";
 import Carta from "./Carta";
-import { criarBaralho, avaliarMao, somCarta, somFicha, somVitoria } from "./poker";
+import { criarBaralho, avaliarMao, forcaDaMao, somCarta, somFicha, somVitoria } from "./poker";
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -186,7 +186,6 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // CORREÇÃO: Soma o valor total do pote ao saldo do jogador no banco
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
     } else {
@@ -209,9 +208,10 @@ export default function App() {
 
     await supabase.from('jogadores_mesa').update({ saldo: minhaInfo.saldo - custo, aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
     
-    let prox = mesa.turno_assento + 1;
-    if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 1;
+    // Passa para o assento do Bot (1)
+    let prox = 1;
     
+    // LÓGICA CORRETA DE AVANÇO DE FASES
     let novaFase = mesa.cartas_mesa;
     if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 3;
     else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 4;
@@ -219,7 +219,6 @@ export default function App() {
 
     if (novaFase === 5) {
       await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
-      await finalizarJogo();
       return;
     }
 
@@ -249,10 +248,8 @@ export default function App() {
 
         if (tipoAcao === "fold") {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
-          let prox = mesa.turno_assento + 1;
-          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
+          let prox = 2; // Volta para o jogador
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
-          // Credita o pote se o bot desistir
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
           if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
           somVitoria();
@@ -262,8 +259,7 @@ export default function App() {
         if (botInfo.saldo >= custo) {
           await supabase.from('jogadores_mesa').update({ saldo: botInfo.saldo - custo, aposta_rodada: tipoAcao === "pagar" ? mesa.aposta_atual : valorAposta }).eq('id', botInfo.id);
           
-          let prox = mesa.turno_assento + 1;
-          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
+          let prox = 2; // Volta para o jogador
           
           let novaFase = mesa.cartas_mesa;
           if (mesa.cartas_mesa === 0) novaFase = 3;
@@ -272,7 +268,7 @@ export default function App() {
 
           if (novaFase === 5) {
              await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: 0, turno_assento: prox, cartas_mesa: 5 }).eq('id', sala.id);
-             await finalizarJogo();
+             await finalizarJogo(); // Finaliza direto se for o River
              return;
           }
 
@@ -280,11 +276,9 @@ export default function App() {
           somFicha();
         } else {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
-          let prox = mesa.turno_assento + 1;
-          if (prox > 4 || !jogadores.some(j => j.assento === prox)) prox = 2;
-          await supabase.from('mesas').update({ turno_assento: prox }).eq('id', sala.id);
+          await supabase.from('mesas').update({ turno_assento: 2 }).eq('id', sala.id);
         }
-      }, 800);
+      }, 800); 
     }
   }, [mesa?.turno_assento, sala, mesa?.cartas_mesa]);
 
