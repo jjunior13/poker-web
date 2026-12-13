@@ -139,7 +139,6 @@ export default function App() {
       const { data: js } = await supabase.from('jogadores_mesa').select('*').eq('mesa_id', sala.id).order('assento');
       if (js) setJogadores(js);
       
-      // Atualiza o saldo atual da tabela principal
       if (jogadorId) {
         const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
         if (jog) setSaldoAtual(jog.saldo);
@@ -154,6 +153,7 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala, jogadorId]);
 
+  // --- INICIAR RODADA ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
@@ -164,6 +164,7 @@ export default function App() {
     });
     await Promise.all(updates);
     
+    // Define o turno para o JOGADOR (assento 2) começar no Pré-Flop
     await supabase.from('mesas').update({ 
       status: 'jogando', baralho: baralho.slice(idx, idx+5), cartas_mesa: 0, pote: 5, aposta_atual: 5, turno_assento: 2 
     }).eq('id', sala.id);
@@ -194,7 +195,6 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
-      // CORREÇÃO: Busca o saldo atualizado na tabela PRINCIPAL e soma o pote
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
       if (jog) {
         const novoSaldo = jog.saldo + mesa.pote;
@@ -219,14 +219,12 @@ export default function App() {
 
     if (saldoAtual < custo) return alert("Saldo insuficiente.");
 
-    // Desconta o saldo da tabela PRINCIPAL
     await supabase.from('jogadores').update({ saldo: saldoAtual - custo }).eq('id', jogadorId);
     setSaldoAtual(saldoAtual - custo);
     
-    // Atualiza a aposta na mesa
     await supabase.from('jogadores_mesa').update({ aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
     
-    let prox = 1;
+    let prox = 1; // Passa para o Bot
     
     let novaFase = mesa.cartas_mesa;
     if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 0;
@@ -267,7 +265,6 @@ export default function App() {
           let prox = 2;
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
           
-          // CORREÇÃO: Quando o bot desiste, busca o saldo atual na tabela PRINCIPAL e soma o pote
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
           if (jog) {
             const novoSaldo = jog.saldo + mesa.pote;
