@@ -146,7 +146,7 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, [sala]);
 
-  // --- INICIA A RODADA (DISTRIBUI 2 CARTAS PARA CADA UM) ---
+  // --- INICIA A RODADA (DISTRIBUI 2 CARTAS, MESA VAZIA) ---
   async function iniciarRodada() {
     const baralho = criarBaralho();
     let idx = 0;
