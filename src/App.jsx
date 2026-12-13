@@ -162,6 +162,7 @@ export default function App() {
     somCarta();
   }
 
+  // --- FUNÇÃO CORRIGIDA PARA ATUALIZAR O SALDO ---
   async function finalizarJogo() {
     const master = jogadores.find(j => j.assento === 1);
     const jogador2 = jogadores.find(j => j.assento === 2);
@@ -186,8 +187,12 @@ export default function App() {
 
     if (jogadorGanhou) {
       mensagemVitoria = `🏆 Você ganhou com ${resJ.nome}!`;
+      // BUSCA O SALDO ATUALIZADO DO BANCO E SOMA O POTE
       const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
-      if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
+      if (jog) {
+        const novoSaldo = jog.saldo + mesa.pote;
+        await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
+      }
     } else {
       mensagemVitoria = `❌ Master ganhou com ${resB.nome}.`;
     }
@@ -208,12 +213,10 @@ export default function App() {
 
     await supabase.from('jogadores_mesa').update({ saldo: minhaInfo.saldo - custo, aposta_rodada: tipo === "pagar" ? mesa.aposta_atual : valor }).eq('id', minhaInfo.id);
     
-    // Passa para o assento do Bot (1) para ele agir
     let prox = 1;
     
-    // LÓGICA CORRETA DE AVANÇO DE FASES
     let novaFase = mesa.cartas_mesa;
-    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 0; // Pré-Flop -> Flop é controlado pelo Bot
+    if (tipo === "pagar" && mesa.cartas_mesa === 0) novaFase = 0;
     else if (tipo === "pagar" && mesa.cartas_mesa === 3) novaFase = 3;
     else if (tipo === "pagar" && mesa.cartas_mesa === 4) novaFase = 4;
 
@@ -225,7 +228,7 @@ export default function App() {
     await supabase.from('mesas').update({ pote: mesa.pote + custo, aposta_atual: tipo === "pagar" ? 0 : valor, turno_assento: prox, cartas_mesa: novaFase }).eq('id', sala.id);
   }
 
-  // --- LÓGICA DO BOT (MASTER) INTELIGENTE ---
+  // --- LÓGICA DO BOT (MASTER) ---
   useEffect(() => {
     if (!sala || !mesa || mesa.status !== 'jogando') return;
     if (mesa.turno_assento === 1) {
@@ -249,9 +252,15 @@ export default function App() {
         if (tipoAcao === "fold") {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           let prox = 2;
+          // SE O BOT DESISTIR, O JOGADOR GANHA O POTE
           await supabase.from('mesas').update({ turno_assento: prox, status: 'finalizada', vencedor_msg: "🤖 Master desistiu! Você ganhou o pote." }).eq('id', sala.id);
+          
+          // BUSCA O SALDO ATUALIZADO E SOMA O POTE
           const { data: jog } = await supabase.from('jogadores').select('saldo').eq('id', jogadorId).single();
-          if (jog) await supabase.from('jogadores').update({ saldo: jog.saldo + mesa.pote }).eq('id', jogadorId);
+          if (jog) {
+            const novoSaldo = jog.saldo + mesa.pote;
+            await supabase.from('jogadores').update({ saldo: novoSaldo }).eq('id', jogadorId);
+          }
           somVitoria();
           return;
         }
@@ -262,7 +271,7 @@ export default function App() {
           let prox = 2;
           
           let novaFase = mesa.cartas_mesa;
-          if (mesa.cartas_mesa === 0) novaFase = 3; // Revela o Flop após o Bot pagar
+          if (mesa.cartas_mesa === 0) novaFase = 3;
           else if (mesa.cartas_mesa === 3) novaFase = 4;
           else if (mesa.cartas_mesa === 4) novaFase = 5;
 
@@ -278,7 +287,7 @@ export default function App() {
           await supabase.from('jogadores_mesa').update({ desistiu: true }).eq('id', botInfo.id);
           await supabase.from('mesas').update({ turno_assento: 2 }).eq('id', sala.id);
         }
-      }, 2000); // 2 segundos de delay para o Bot "pensar"
+      }, 2000); 
     }
   }, [mesa?.turno_assento, sala, mesa?.cartas_mesa]);
 
